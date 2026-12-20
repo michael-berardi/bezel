@@ -1,0 +1,12 @@
+[package]
+name = "bezel"
+version = "0.1.0"
+
+[build]
+c_flags = ["-Iplatform"]
+macos_frameworks = ["Cocoa", "WebKit", "JavaScriptCore", "UniformTypeIdentifiers"]
+macos_c_sources = ["platform/macos/bezel_macos.m", "platform/bezel_clack_bridge.c"]
+linux_c_sources = ["platform/linux/bezel_linux.c", "platform/bezel_clack_bridge.c"]
+linux_pkg_config = ["gtk+-3.0", "webkit2gtk-4.1"]
+windows_c_sources = ["platform/windows/bezel_win.c", "platform/bezel_clack_bridge.c"]
+windows_libs = ["user32", "ole32", "shell32", "comdlg32", "shlwapi", "uuid", "gdi32"]

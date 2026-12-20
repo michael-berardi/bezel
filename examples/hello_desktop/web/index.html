@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hello Desktop</title>
+<style>
+:root { color-scheme: dark; font: 15px/1.5 -apple-system,BlinkMacSystemFont,system-ui,sans-serif; color:#f2f5fc; background:#101119; }
+* { box-sizing:border-box }
+body { margin:0; min-height:100vh; background:radial-gradient(ellipse at 85% 12%,#342e554d,transparent 55%); }
+main { max-width:1000px; margin:auto; padding:clamp(24px,5vw,64px) }
+header,.status,.row { display:flex; align-items:center; justify-content:space-between; gap:14px }
+header { font-size:14px; font-weight:600; margin-bottom:46px }
+.brand { display:flex; align-items:center; gap:12px }
+.logo { width:28px; height:28px; border-radius:9px; border:3px solid #b4a4ff; box-shadow:inset 0 0 0 4px #101119; background:#b4a4ff; transform:rotate(-12deg) }
+.status { padding:6px 13px; border-radius:24px; background:#17292c; color:#87dfc4; font-size:12px; gap:8px }
+.status:before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor }
+h1 { font-size:clamp(38px,6vw,68px); letter-spacing:-.055em; line-height:1.1; margin:0 }
+h1 span { color:#b9aaff }
+p { color:#a4a7bc; font-size:16px; margin:14px 0 30px }
+section { padding:24px; margin-top:14px; border:1px solid #37384b; border-radius:18px; background:#1a1c29cc; }
+h2 { margin:0; font-size:17px; letter-spacing:-.02em }
+code,output,footer { font:13px/1.5 ui-monospace,monospace; color:#9ea3bb }
+output { display:block; margin-top:16px; background:#11131e; padding:14px; border-radius:10px; color:#a8e9d5; overflow-wrap:anywhere }
+button,input { font:inherit; border-radius:9px; padding:9px 16px; outline-offset:4px }
+button { background:#bcaeff; color:#221a46; border:0; font-weight:600; cursor:pointer }
+button:hover { background:#d2c9ff }
+input { border:1px solid #494963; background:#222436; width:min(45%,300px); color:#fff }
+footer { margin-top:28px; color:#898ca6; display:flex; justify-content:space-between }
+@media (max-width:560px) { .row,footer { flex-wrap:wrap } input { width:100% } }
+</style>
+</head>
+<body>
+<main>
+  <header><div class="brand"><i class="logo"></i>Bezel / Playground</div><div class="status" id="status">Connecting</div></header>
+  <h1>Hello, <span>desktop.</span></h1>
+  <p>One window. A native bridge. Everything here runs on your device.</p>
+  <section>
+    <div class="row"><div><h2>Round trip</h2><code>ping · <span id="elapsed">waiting</span></code></div><button id="ping">Send ping ↗</button></div>
+    <output id="reply" aria-live="polite"></output>
+  </section>
+  <section>
+    <div class="row"><div><h2>Live fingerprint</h2><code>crypto.sha256</code></div><input aria-label="Text to hash" id="message" value="Hello from Bezel" spellcheck="false"></div>
+    <output id="digest"></output>
+  </section>
+  <footer><span id="host">app.info</span><span>bezel://app</span></footer>
+</main>
+<script>
+const byId = id => document.getElementById(id);
+const native = (cmd, data) => window.bezel.invoke(cmd, data);
+let n = 0;
+async function ping() {
+  const start = performance.now();
+  const reply = await native('ping', {n: ++n});
+  byId('elapsed').textContent = `${(performance.now() - start).toFixed(2)} ms`;
+  byId('reply').textContent = JSON.stringify(reply);
+}
+async function digest() {
+  const text = byId('message').value;
+  const hash = await native('crypto.sha256', {text});
+  if (text === byId('message').value) byId('digest').textContent = hash;
+}
+byId('ping').onclick = ping;
+byId('message').oninput = digest;
+Promise.all([native('app.info'), ping(), digest()]).then(([app]) => {
+  byId('host').textContent = `${app.name} ${app.version} · ${app.os} / ${app.arch}`;
+  byId('status').textContent = `Bezel ${app.bezel} online`;
+}).catch(error => { byId('status').textContent = error.message; });
+</script>
+</body>
+</html>

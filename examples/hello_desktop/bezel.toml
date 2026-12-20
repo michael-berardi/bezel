@@ -1,0 +1,12 @@
+[app]
+name = "Hello Desktop"
+version = "1.0.0"
+
+[window]
+title = "Bezel · Hello Desktop"
+width = 980
+height = 690
+resizable = true
+
+[security]
+capabilities = ["ping", "app:info", "crypto:sha256", "json:canonical"]

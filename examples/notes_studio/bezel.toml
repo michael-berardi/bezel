@@ -1,0 +1,14 @@
+[app]
+name = "Notes Studio"
+version = "1.0.0"
+
+[window]
+width = 1140
+height = 760
+resizable = true
+vibrancy = true
+transparent = true
+
+[security]
+capabilities = ["ping", "app:info", "fs:list", "fs:read", "fs:write"]
+fs_roots = ["./notes/"]

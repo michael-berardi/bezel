@@ -1,0 +1,15 @@
+Bezel
+Copyright 2026 Pareto Cybernetics
+https://paretocybernetics.com
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Bezel links against, but does not include, these system components:
+
+  macOS    AppKit, WebKit (WKWebView), JavaScriptCore - Apple Inc.
+  Linux    GTK 3, WebKitGTK, GLib, cairo, libsoup - their respective authors
+           (LGPL-2.1-or-later and compatible licenses)
+  Windows  Win32 API, Microsoft Edge WebView2 Runtime and SDK - Microsoft
+           Corporation
+
+No third-party source code is bundled in this repository.

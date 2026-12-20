@@ -1,0 +1,25 @@
+.PHONY: all test install clean
+
+PREFIX ?= /usr/local
+CLACK ?= clack
+
+all:
+	mkdir -p build
+	$(CLACK) build --release -o build/bezel .
+
+test: all
+	./tests/run_tests.sh
+
+install: all
+	mkdir -p $(PREFIX)/bin $(PREFIX)/share/bezel/platform/macos $(PREFIX)/share/bezel/platform/linux $(PREFIX)/share/bezel/platform/windows $(PREFIX)/share/bezel/runtime $(PREFIX)/share/bezel/src
+	cp build/bezel $(PREFIX)/bin/bezel
+	cp clack.toml $(PREFIX)/share/bezel/clack.toml
+	cp src/main.cl $(PREFIX)/share/bezel/src/main.cl
+	cp runtime/bezel.js $(PREFIX)/share/bezel/runtime/bezel.js
+	cp platform/bezel_platform.h platform/bezel_clack_bridge.c $(PREFIX)/share/bezel/platform/
+	cp platform/macos/bezel_macos.m $(PREFIX)/share/bezel/platform/macos/
+	cp platform/linux/bezel_linux.c $(PREFIX)/share/bezel/platform/linux/
+	cp platform/windows/bezel_win.c $(PREFIX)/share/bezel/platform/windows/
+
+clean:
+	rm -rf build .clack-out bench/tmp

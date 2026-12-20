@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Notes Studio</title>
+<style>
+* { box-sizing:border-box }
+:root { font:14px/1.6 -apple-system,BlinkMacSystemFont,system-ui,sans-serif; color-scheme:light dark; --rail:#ebe8e1c9; --paper:#fffefb; --ink:#272722; --muted:#797971; --line:#85837536; --active:#a48a5330; --accent:#87590c; color:var(--ink) }
+@media(prefers-color-scheme:dark) { :root { --rail:#232427ad; --paper:#1c1d20; --ink:#ebe9e5; --muted:#aaa9a6; --accent:#e5b66a } }
+body { display:grid; grid-template-columns:210px 1fr; margin:0; height:100vh }
+aside { background:var(--rail); padding:26px 14px; overflow:auto; border-right:1px solid var(--line) }
+.brand { font-size:17px; font-weight:650; margin:0 10px 24px; letter-spacing:-.5px }
+.brand b { color:var(--accent); margin-right:6px }
+button,input { color:inherit; font:inherit; border:0; border-radius:8px; background:transparent; padding:8px 12px; min-width:0 }
+button { cursor:pointer; white-space:nowrap }
+button:hover { background:var(--line) }
+button:disabled { opacity:.5 }
+#add { border:1px solid var(--line); display:flex; justify-content:space-between; width:100% }
+kbd { color:var(--muted); font:inherit }
+nav { margin-top:26px }
+nav button { display:block; width:100%; text-align:left; margin:3px 0; overflow:hidden; text-overflow:ellipsis }
+nav button[aria-current=true] { background:var(--active); color:var(--accent); font-weight:600 }
+main { display:grid; grid-template-rows:auto 1fr auto; min-width:0; min-height:0; background:var(--paper) }
+header,footer { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:14px 20px }
+header { border-bottom:1px solid var(--line) }
+input { font-weight:600; width:100%; font-size:16px }
+#save { background:#e9b65f; color:#3e2d15; font-weight:600; padding:7px 18px }
+section { display:grid; grid-template-columns:1fr 1fr; overflow:hidden }
+.panel { display:grid; grid-template-rows:auto 1fr; padding:22px 26px; overflow:hidden }
+.panel+.panel { border-left:1px solid var(--line) }
+label { letter-spacing:.14em; font-size:11px; text-transform:uppercase; font-weight:600; color:var(--muted); margin-bottom:20px }
+textarea { width:100%; height:100%; color:var(--ink); background:transparent; font:14px/1.8 ui-monospace,monospace; border:0; padding:0; outline:0; resize:none }
+article { font:17px/1.65 Georgia,serif; overflow:auto; overflow-wrap:anywhere }
+article>:first-child { margin-top:0 }
+h1,h2,h3 { letter-spacing:-.04em; line-height:1.15 }
+blockquote { border-left:3px solid var(--accent); color:var(--muted); margin:18px 0; padding-left:16px; font-style:italic }
+code { font:14px ui-monospace,monospace; background:var(--active); padding:2px 4px; border-radius:4px }
+footer { border-top:1px solid var(--line); font-size:12px; color:var(--muted) }
+@media(max-width:880px) { body { grid-template-columns:168px 1fr } section { grid-template-columns:1fr; grid-template-rows:1fr 1fr } .panel+.panel { border-top:1px solid var(--line) } }
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand"><b>✎</b> Notes Studio</div>
+  <button id="add">＋ New note <kbd>⌘N</kbd></button>
+  <nav id="list" aria-label="Local notes"></nav>
+</aside>
+<main>
+  <header><input id="title" aria-label="Note filename" placeholder="Untitled" maxlength="90"><button id="save">Save ⌘S</button></header>
+  <section>
+    <div class="panel"><label for="editor">Markdown</label><textarea id="editor" spellcheck="true" placeholder="Start writing…"></textarea></div>
+    <div class="panel"><label>Preview</label><article id="preview"></article></div>
+  </section>
+  <footer><span id="status" role="status">Opening notes…</span><span id="count"></span></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const title = $('title'), editor = $('editor'), statusLine = $('status');
+const invoke = (cmd, data) => window.bezel.invoke(cmd, data);
+let active = '', files = [], dirty = false, busy = false;
+// Markdown subset. Escape source first; notes can never supply DOM or URLs.
+function preview() {
+  const html = editor.value.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+    .replace(/`([^`\n]+)`/g,'<code>$1</code>').replace(/\*\*([^*\n]+)\*\*/g,'<strong>$1</strong>')
+    .replace(/\*([^*\n]+)\*/g,'<em>$1</em>');
+  $('preview').innerHTML = html.split('\n').map(line => {
+    const h = /^(#{1,3}) (.*)$/.exec(line);
+    if (h) return `<h${h[1].length}>${h[2]}</h${h[1].length}>`;
+    if (line.startsWith('&gt; ')) return `<blockquote>${line.slice(5)}</blockquote>`;
+    if (line.startsWith('- ')) return `<div>• ${line.slice(2)}</div>`;
+    return line ? `<p>${line}</p>` : '';
+  }).join('');
+  $('count').textContent = `${(editor.value.match(/\S+/g) || []).length} words`;
+}
+async function perform(fn) {
+  if (busy) return;
+  busy = title.disabled = editor.disabled = $('save').disabled = true;
+  try { await fn(); } catch (error) { statusLine.textContent = error.message; }
+  finally { busy = title.disabled = editor.disabled = $('save').disabled = false; }
+}
+function sidebar() {
+  $('list').replaceChildren(...files.map(file => {
+    const button = document.createElement('button');
+    button.textContent = file.slice(0,-3);
+    button.setAttribute('aria-current',file === active);
+    button.onclick = () => perform(() => openNote(file));
+    return button;
+  }));
+}
+async function openNote(file) {
+  if (dirty && !confirm('Discard unsaved changes?')) return;
+  const content = file ? await invoke('fs.read',{path:`notes/${file}`}) : '';
+  active = file;
+  title.value = file.slice(0,-3);
+  editor.value = content;
+  dirty = false;
+  statusLine.textContent = file ? `Local · notes/${file}` : 'New note · choose a filename';
+  sidebar(); preview();
+}
+async function save() {
+  const name = title.value.trim().replace(/\.md$/i,'');
+  if (!name || name.startsWith('.') || /[\\/:]/.test(name)) throw Error('Choose a simple filename first.');
+  const file = name + '.md';
+  if (active !== file && files.some(f => f.toLowerCase() === file.toLowerCase()) && !confirm('Replace an existing note?')) return;
+  await invoke('fs.write',{path:`notes/${file}`,content:editor.value});
+  if (!files.includes(file)) files = [...files, file].sort();
+  active = file; dirty = false;
+  statusLine.textContent = `Saved · notes/${file}`;
+  sidebar();
+}
+title.oninput = editor.oninput = () => { dirty = true; statusLine.textContent = 'Unsaved changes'; preview(); };
+$('add').onclick = () => perform(() => openNote(''));
+$('save').onclick = () => perform(save);
+document.addEventListener('keydown', event => {
+  if (!event.metaKey && !event.ctrlKey) return;
+  const action = {s:'save',n:'add'}[event.key.toLowerCase()];
+  if (action) { event.preventDefault(); $(action).click(); }
+});
+perform(async () => {
+  files = (await invoke('fs.list',{path:'notes'})).filter(f => f.endsWith('.md'));
+  await openNote(files[0] || '');
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+{
+  "meta": {
+    "date": "2026-12-20T03:57:00Z",
+    "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
+    "machine": "arm64",
+    "cpu_count": 18,
+    "clack": "clack 0.2.0",
+    "bezel": "bezel 0.1.0"
+  },
+  "bezel_shell": {
+    "cold_release_build": {
+      "n": 3,
+      "median_ms": 1409.16,
+      "min_ms": 1352.78,
+      "max_ms": 1422.46,
+      "samples_ms": [
+        1422.46,
+        1409.16,
+        1352.78
+      ]
+    },
+    "stripped_binary_bytes": 248104
+  },
+  "bezel_hello_desktop": {
+    "standalone_release_build": {
+      "n": 5,
+      "median_ms": 1000.58,
+      "min_ms": 963.18,
+      "max_ms": 1244.48,
+      "samples_ms": [
+        1244.48,
+        1018.47,
+        1000.58,
+        963.18,
+        995.89
+      ]
+    },
+    "web_edit_release_rebuild": {
+      "n": 5,
+      "median_ms": 966.77,
+      "min_ms": 962.88,
+      "max_ms": 1009.24,
+      "samples_ms": [
+        966.77,
+        964.09,
+        987.22,
+        962.88,
+        1009.24
+      ]
+    },
+    "project_disk_bytes": 4089,
+    "stripped_standalone_binary_bytes": 264576,
+    "headless_wkwebview_ipc_roundtrip": {
+      "n": 5,
+      "median_ms": 230.0,
+      "min_ms": 211.87,
+      "max_ms": 514.9,
+      "samples_ms": [
+        514.9,
+        230.0,
+        230.75,
+        218.77,
+        211.87
+      ]
+    },
+    "headless_wkwebview_peak_rss_bytes": 78954496
+  },
+  "tauri2_baseline": {
+    "app": "Tauri 2 minimal desktop app (tally, default --release)",
+    "cold_release_build_ms": 30016.05,
+    "edit_release_rebuild_ms": 6864.36,
+    "target_dir_bytes": 908877690,
+    "release_binary_bytes": 9891760,
+    "stripped_binary_bytes": 6699776
+  }
+}

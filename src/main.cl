@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: Apache-2.0
+// Bezel 0.1 | native CLI, app policy and trusted IPC dispatcher.
+#[axiom] extern "C" fn bezel_quote(s: String) -> String;
+#[axiom] extern "C" fn bezel_bridge_register_asset(path: String, bytes: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_set_capabilities(mask: i64, dir: String, roots: String, metadata: String);
+#[axiom] extern "C" fn bezel_bridge_set_csp(s: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_window_set_title(s: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_tray_set(s: String, tip: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_emit_event(name: String, json: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_eval_js(s: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_quit(code: i64);
+#[axiom] extern "C" fn bezel_bridge_run(title: String, width: i64, height: i64, flags: i64, eval: String, shot: String, timeout: i64) -> i64;
+#[axiom] extern "C" fn bezel_grants() -> i64;
+#[axiom] extern "C" fn bezel_roots() -> String;
+#[axiom] extern "C" fn bezel_info() -> String;
+#[axiom] extern "C" fn bezel_scoped_file(op: i64, path: String, content: String) -> String;
+#[axiom] extern "C" fn bezel_file_kind(path: String) -> i64;
+#[axiom] extern "C" fn bezel_embedded_config() -> String;
+#[axiom] extern "C" fn bezel_embedded_manifest() -> String;
+#[axiom] extern "C" fn bezel_load_embedded() -> i64;
+#[axiom] extern "C" fn bezel_stage() -> String;
+#[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
+
+fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
+fn kind(path: String) -> i64 { unsafe { bezel_file_kind(path) } }
+fn join(dir: String, name: String) -> String { std::path::join(dir, name) }
+
+// Low four bits are the native ABI. No implicit grants, even for diagnostics.
+fn capability(name: String) -> i64 {
+    if name == "window" { return 1; }
+    if name == "clipboard:read" { return 2; }
+    if name == "clipboard:write" { return 4; }
+    if name == "dialog" { return 8; }
+    if name == "fs:read" { return 16; }
+    if name == "fs:write" { return 32; }
+    if name == "fs:list" { return 64; }
+    if name == "crypto:sha256" { return 128; }
+    if name == "json:canonical" { return 256; }
+    if name == "app:info" { return 512; }
+    if name == "ping" { return 1024; }
+    0
+}
+
+#[total]
+fn permits(mask: i64, required: i64) -> i64
+    requires { mask >= 0 && required >= 0 }
+    ensures { result >= 0 && result <= 1 }
+{
+    if required != 0 && (mask & required) == required { 1 } else { 0 }
+}
+
+#[total]
+fn within_root(path: String, root: String) -> i64
+    requires { root.len() > 0 }
+    ensures { result >= 0 && result <= 1 }
+{
+    if path == root || path.starts_with(format!("{}/", root)) { 1 } else { 0 }
+}
+
+fn relative(raw: String) -> String {
+    let mut path = raw.clone();
+    if raw.starts_with("./") { path = raw.slice(2, raw.len()); }
+    if path.ends_with("/") { path = path.slice(0, path.len() - 1); }
+    if path.contains("\\") || path.contains(":") || path.contains("\n") || path.contains("\r") { return ""; }
+    for part in path.split("/") {
+        if part == "" || part == "." || part == ".." { return ""; }
+    }
+    path
+}
+
+fn scoped(op: i64, value: Json) -> String {
+    let p = value.get("path");
+    if p.is_none() { return "!expected {path: string}"; }
+    let path = relative(p.unwrap().as_str().unwrap_or(""));
+    if path == "" { return "!capability denied: invalid relative path"; }
+    let mut content = String::new();
+    if op == 32 {
+        let c = value.get("content");
+        if c.is_none() || !c.unwrap().is_str() { return "!expected {path: string, content: string}"; }
+        content = c.unwrap().as_str().unwrap();
+    }
+    let roots = unsafe { bezel_roots() };
+    for root in roots.lines() {
+        if root != "" && within_root(path.clone(), root.clone()) == 1 && (op == 64 || path != root) {
+            return unsafe { bezel_scoped_file(op, path, content) };
+        }
+    }
+    "!capability denied: outside declared roots"
+}
+
+// Both callers use the same handler. '!' cannot start a valid JSON result;
+// the native adapter translates it into a rejected Promise.
+#[no_mangle]
+pub extern "C" fn bezel_clack_ipc_dispatch(cmd: String, payload: String) -> String {
+    let cap = cmd.replace(".", ":");
+    let bit = capability(cap.clone());
+    let mask = unsafe { bezel_grants() };
+    if permits(mask, bit) != 1 { return format!("!capability denied: {}", cap); }
+    let parsed = std::json::parse(payload);
+    if parsed.is_err() { return "!invalid JSON payload"; }
+    let value = parsed.unwrap();
+    if cmd == "ping" { return "{\"pong\":true,\"echo\":" + std::json::stringify(value) + "}"; }
+    if cmd == "app.info" { return unsafe { bezel_info() }; }
+    if cmd == "json.canonical" { return std::json::stringify_canonical(value); }
+    if cmd == "crypto.sha256" {
+        if value.is_str() { return quote(std::crypto::sha256::hex(value.as_str().unwrap())); }
+        let text = value.get("text");
+        if text.is_none() || !text.unwrap().is_str() { return "!expected {text: string}"; }
+        return quote(std::crypto::sha256::hex(text.unwrap().as_str().unwrap()));
+    }
+    if cmd == "fs.list" || cmd == "fs.read" || cmd == "fs.write" { return scoped(bit, value); }
+    "!unknown command"
+}
+
+struct App {
+    name: String, version: String, title: String, width: i64, height: i64,
+    flags: i64, csp: String, mask: i64, caps: String, roots: String, root_list: String,
+    error: String
+}
+
+// Restricted TOML grammar: sections, double-quoted strings, booleans,
+// decimal integers and string arrays. Reject duplicate and unknown fields.
+fn strip_comment(line: String) -> String {
+    let mut i: usize = 0;
+    let mut quoted = false;
+    let mut escaped = false;
+    while i < line.len() {
+        let ch = line.slice(i, i + 1);
+        if !escaped && ch == "\"" { quoted = !quoted; }
+        if !quoted && ch == "#" { return line.slice(0, i).trim(); }
+        escaped = !escaped && ch == "\\";
+        i += 1;
+    }
+    line.trim()
+}
+
+fn parse_config(source: String) -> App {
+    let mut app = App { name: "", version: "0.1.0", title: "", width: 1024, height: 720,
+        flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]", error: "" };
+    let mut section = String::new();
+    let mut seen = String::new();
+    let mut sections = String::new();
+    let mut pending = String::new();
+    for entry in source.lines() {
+        let line = pending.clone() + strip_comment(entry);
+        if line == "" { continue; }
+        if line == "[app]" || line == "[window]" || line == "[security]" || line == "[capabilities]" {
+            if sections.contains(line.clone()) { app.error = "duplicate section: " + line; return app; }
+            sections.push_str(line.clone());
+            section = line;
+            continue;
+        }
+        let sep = line.find("=");
+        if sep < 1 { app.error = "expected key = value"; return app; }
+        let key = line.slice(0, sep as usize).trim();
+        let mut raw = line.slice((sep + 1) as usize, line.len()).trim();
+        if raw.starts_with("[") && !raw.ends_with("]") { pending = line; continue; }
+        pending = "";
+        if raw.starts_with("[") && raw.ends_with("]") {
+            let body = raw.slice(0, raw.len() - 1).trim();
+            if body.ends_with(",") { raw = body.slice(0, body.len() - 1) + "]"; }
+        }
+        let mut field = section.clone() + key.clone();
+        // Normalize policy aliases before checking duplicates; never silently
+        // merge grants whose union would differ from the inspected metadata.
+        if field == "[capabilities]allow" { field = "[security]capabilities"; }
+        if field == "[capabilities]fs_roots" { field = "[security]fs_roots"; }
+        let marker = "|" + field.clone() + "|";
+        if seen.contains(marker) { app.error = "duplicate field: " + key; return app; }
+        seen.push_str(marker);
+        let parsed = std::json::parse(raw.clone());
+        if parsed.is_err() || raw.contains("\\u0000") { app.error = "invalid value for " + key; return app; }
+        let v = parsed.unwrap();
+        if field == "[app]name" || field == "[app]version" || field == "[window]title" || field == "[security]csp" {
+            let text = v.as_str().unwrap_or("");
+            if text == "" { app.error = "expected nonempty string: " + key; return app; }
+            if key == "name" { app.name = text; }
+            if key == "version" { app.version = text; }
+            if key == "title" { app.title = text; }
+            if key == "csp" { app.csp = text; }
+        } else if field == "[window]width" || field == "[window]height" {
+            let size = raw.parse_i64().unwrap_or(0);
+            if size < 1 || size > 16384 { app.error = "invalid window size"; return app; }
+            if key == "width" { app.width = size; } else { app.height = size; }
+        } else if field == "[window]frameless" || field == "[window]resizable" || field == "[window]transparent" || field == "[window]vibrancy" {
+            if raw != "true" && raw != "false" { app.error = "expected boolean: " + key; return app; }
+            if key == "resizable" && raw == "false" { app.flags -= 1; }
+            if key == "frameless" && raw == "true" { app.flags = app.flags | 2; }
+            if key == "transparent" && raw == "true" { app.flags = app.flags | 4; }
+            if key == "vibrancy" && raw == "true" { app.flags = app.flags | 8; }
+        } else if field == "[security]capabilities" || field == "[security]fs_roots" {
+            if !v.is_array() { app.error = "expected string array: " + key; return app; }
+            let mut i: usize = 0;
+            while i < v.len() {
+                let val = v.at(i).unwrap().as_str().unwrap_or("");
+                if key == "fs_roots" {
+                    let root = relative(val);
+                    if root == "" { app.error = "invalid filesystem root"; return app; }
+                    app.roots.push_str(root + "\n");
+                } else {
+                    let bit = capability(val.clone());
+                    if bit == 0 { app.error = "unknown capability: " + val; return app; }
+                    app.mask = app.mask | bit;
+                }
+                i += 1;
+            }
+            if key == "fs_roots" { app.root_list = std::json::stringify(v); }
+            else { app.caps = std::json::stringify(v); }
+        } else { app.error = "unknown field: " + field; return app; }
+    }
+    if app.title == "" { app.title = app.name.clone(); }
+    if app.name == "" || pending != "" { app.error = "missing app.name or incomplete config"; }
+    if (app.mask & 112) != 0 && app.roots == "" { app.error = "fs capabilities require fs_roots"; }
+    app
+}
+
+fn metadata(app: App) -> String {
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.1.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+}
+
+// read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
+// and development-mode responses describe the same bytes (including NULs).
+fn walk(web: String, prefix: String) -> String {
+    let dir = join(web.clone(), prefix.clone());
+    if kind(dir.clone()) != 2 { return "!expected web directory"; }
+    let entries = std::fs::read_dir(dir);
+    if entries.is_err() { return "!cannot read web directory"; }
+    let mut items = String::new();
+    for name in entries.unwrap() {
+        let path = prefix.clone() + name;
+        let full = join(web.clone(), path.clone());
+        let ty = kind(full.clone());
+        let mut item = String::new();
+        if ty == 2 {
+            item = walk(web.clone(), path.clone() + "/");
+            if item.starts_with("!") { return item; }
+        } else if ty == 1 {
+            let file = std::fs::read_to_string(full);
+            if file.is_err() { return "!cannot read asset: " + path; }
+            let data = file.unwrap();
+            let hash = std::crypto::sha256::hex(data.clone());
+            if unsafe { bezel_bridge_register_asset(path.clone(), data.clone()) } != 0 { return "!invalid asset path"; }
+            item = "{\"path\":" + quote(path) + ",\"size\":" + format!("{}", data.len()) + ",\"sha256\":" + quote(hash) + "}";
+        } else { return "!symlink or special file in web/: " + path; }
+        if item != "" {
+            if items != "" { items.push_str(","); }
+            items.push_str(item);
+        }
+    }
+    items
+}
+
+fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
+fn help() {
+    println!("Bezel 0.1.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
+}
+
+fn doctor(json: bool) {
+    let os = std::env::os();
+    let mut backend = "GTK3 + WebKit2GTK";
+    if os == "macos" { backend = "AppKit + WKWebView"; }
+    if os == "windows" { backend = "Win32 + WebView2"; }
+    if json {
+        let report = "{\"bezel\":\"0.1.0\",\"clack\":\"0.2.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
+        println!("{}", report);
+    } else {
+        println!("Bezel 0.1.0 · {} / {}\n{}\nClack 0.2.0 · capability engine v1", os, std::env::arch(), backend);
+    }
+}
+
+fn scaffold(dir: String) -> i32 {
+    let web = join(dir.clone(), "web");
+    if std::fs::exists(dir.clone()) { return fail("target already exists"); }
+    let config = "[app]\nname = \"My Bezel App\"\nversion = \"0.1.0\"\n\n[window]\nwidth = 960\nheight = 640\nresizable = true\n\n[security]\ncapabilities = [\"ping\", \"app:info\"]\n";
+    let html = "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><title>My Bezel App</title>\n<link rel=\"stylesheet\" href=\"style.css\">\n<main><small>BEZEL / 01</small><h1>Hello, desktop.</h1>\n<button>Ping native</button><pre aria-live=\"polite\"></pre></main>\n<script src=\"app.js\"></script></html>\n";
+    let js = "const out = document.querySelector('pre');\ndocument.querySelector('button').onclick = async () => {\n  const reply = await window.bezel.invoke('ping', { message: 'Hello' });\n  out.textContent = JSON.stringify(reply, null, 2);\n};\n";
+    let css = "body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #15191f; color: #ecf2fa; font: 18px system-ui; }\nsmall { color: #7bd4c8; letter-spacing: .25em; }\nbutton { font: inherit; padding: .6em 1em; border: 0; border-radius: 12px; background: #7bd4c8; cursor: pointer; }\npre { height: 6em; }\n";
+    if std::fs::create_dir_all(web.clone()).is_err() || std::fs::write(join(dir.clone(), "bezel.toml"), config).is_err() || std::fs::write(join(web.clone(), "index.html"), html).is_err() || std::fs::write(join(web.clone(), "app.js"), js).is_err() || std::fs::write(join(web, "style.css"), css).is_err() { return fail("could not create app"); }
+    println!("Created {}. Run: bezel run {}", dir, dir);
+    0
+}
+
+fn stage_sources(home: String, tmp: String) -> bool {
+    let mut backend = "platform/linux/bezel_linux.c";
+    if std::env::os() == "macos" { backend = "platform/macos/bezel_macos.m"; }
+    if std::env::os() == "windows" { backend = "platform/windows/bezel_win.c"; }
+    let mut files: Vec<String> = Vec::new();
+    files.push("clack.toml");
+    files.push("src/main.cl");
+    files.push("platform/bezel_platform.h");
+    files.push(backend);
+    for file in files {
+        let src = join(home.clone(), file.clone());
+        let dst = join(tmp.clone(), file);
+        if std::fs::create_dir_all(std::path::parent(dst.clone())).is_err() || std::fs::copy(src, dst).is_err() { return false; }
+    }
+    std::fs::copy(join(home, "platform/bezel_clack_bridge.c"), join(tmp, "platform/bridge_impl.h")).is_ok()
+}
+
+fn compile_app(home: String, tmp: String, config: String, manifest: String, out: String, release: bool) -> i32 {
+    if !stage_sources(home, tmp.clone()) { return fail("missing Bezel source SDK; set BEZEL_HOME to the Bezel checkout"); }
+    let path = join(tmp.clone(), "platform/bezel_clack_bridge.c");
+    if unsafe { bezel_write_bundle(path, config, manifest) } != 0 { return fail("cannot write embedded assets"); }
+    let mut argv: Vec<String> = Vec::new();
+    argv.push("build");
+    if release { argv.push("--release"); }
+    argv.push("-o");
+    argv.push(out.clone());
+    argv.push(tmp);
+    let compiler = std::env::var("CLACK").unwrap_or("clack");
+    let process = std::process::run(compiler, argv, std::env::current_dir());
+    if !process.ok {
+        eprintln!("{}", process.stderr_str);
+        return fail("standalone Clack build failed");
+    }
+    println!("Built {}", out);
+    0
+}
+
+fn build_app(exe: String, config: String, manifest: String, out: String, release: bool) -> i32 {
+    let bin = std::path::parent(std::fs::canonicalize(exe));
+    let mut home = std::path::parent(bin.clone());
+    if std::fs::exists(join(bin.clone(), "platform/bezel_clack_bridge.c")) {
+        home = bin;
+    } else if std::fs::exists(join(home.clone(), "share/bezel/platform/bezel_clack_bridge.c")) {
+        home = join(home, "share/bezel");
+    }
+    let sdk = std::env::var("BEZEL_HOME").unwrap_or(home);
+    let tmp = unsafe { bezel_stage() };
+    if tmp == "" { return fail("cannot create private staging directory"); }
+    let code = compile_app(sdk, tmp.clone(), config, manifest, out, release);
+    std::fs::remove_dir_all(tmp);
+    code
+}
+
+fn run_options(app: App, args: Vec<String>, start: usize) -> i32 {
+    let mut flags = app.flags;
+    let mut eval = String::new();
+    let mut shot = String::new();
+    let mut ms: i64 = 0;
+    let mut i = start;
+    while i < args.len() {
+        let arg = args[i];
+        i += 1;
+        if arg == "--headless" { flags = flags | 32; }
+        else if arg == "--devtools" { flags = flags | 16; }
+        else if arg == "--eval" || arg == "--screenshot" || arg == "--auto-exit-ms" {
+            if i >= args.len() || args[i] == "" { return fail("expected option value"); }
+            if arg == "--eval" { eval = args[i]; }
+            if arg == "--screenshot" { shot = args[i]; }
+            if arg == "--auto-exit-ms" {
+                ms = args[i].parse_i64().unwrap_or(-1);
+                if ms < 1 || ms > 2147483647 { return fail("invalid timeout"); }
+            }
+            i += 1;
+        } else { return fail("unknown option: " + arg); }
+    }
+    if app.csp != "" && unsafe { bezel_bridge_set_csp(app.csp) } != 0 { return fail("cannot set CSP"); }
+    unsafe { bezel_bridge_run(app.title, app.width, app.height, flags, eval, shot, ms) as i32 }
+}
+
+fn main() -> i32 {
+    let args = std::env::args();
+    let mut config = unsafe { bezel_embedded_config() };
+    let embedded = config != "";
+    let mut cmd = "run";
+    let mut dir = std::env::current_dir();
+    let mut out = String::new();
+    let mut release = false;
+    if !embedded {
+        if args.len() == 1 || args[1] == "--help" || args[1] == "-h" { help(); return 0; }
+        cmd = args[1];
+        if cmd == "--version" || cmd == "-V" { println!("bezel 0.1.0"); return 0; }
+        if cmd == "doctor" {
+            if args.len() > 3 || (args.len() == 3 && args[2] != "--json") { return fail("usage: bezel doctor [--json]"); }
+            doctor(args.len() == 3);
+            return 0;
+        }
+        if args.len() < 3 { help(); return 2; }
+        dir = args[2];
+        if cmd == "new" && args.len() == 3 { return scaffold(dir); }
+        if cmd == "build" {
+            dir = "";
+            let mut i: usize = 2;
+            while i < args.len() {
+                let arg = args[i];
+                if arg == "--release" { release = true; }
+                else if arg == "-o" && i + 1 < args.len() { i += 1; out = args[i]; }
+                else if dir == "" && !arg.starts_with("-") { dir = arg; }
+                else { return fail("usage: bezel build [--release] [-o out] <dir>"); }
+                i += 1;
+            }
+            if dir == "" { return fail("missing app directory"); }
+            if out == "" { out = "bezel-app"; }
+        } else if cmd == "inspect" {
+            if args.len() > 4 || (args.len() == 4 && args[3] != "--json") { return fail("usage: bezel inspect <dir> [--json]"); }
+        } else if cmd == "ipc-call" {
+            if args.len() != 5 { return fail("usage: bezel ipc-call <dir> <cmd> <json>"); }
+        } else if cmd != "run" { return fail("unknown command: " + cmd); }
+        let file = join(dir.clone(), "bezel.toml");
+        if kind(file.clone()) != 1 { return fail("missing or unsafe bezel.toml"); }
+        config = std::fs::read_to_string(file).unwrap_or("");
+    }
+    let app = parse_config(config.clone());
+    if app.error != "" { return fail("bezel.toml: " + app.error); }
+    let root = std::fs::canonicalize(dir);
+    if root == "" { return fail("cannot resolve app directory"); }
+    let info = metadata(app.clone());
+    unsafe { bezel_bridge_set_capabilities(app.mask, root.clone(), app.roots.clone(), info.clone()); }
+    if embedded {
+        if args.len() == 2 && args[1] == "--manifest" { println!("{}", unsafe { bezel_embedded_manifest() }); return 0; }
+        if unsafe { bezel_load_embedded() } != 0 { return fail("cannot register embedded assets"); }
+        return run_options(app, args, 1);
+    }
+    if cmd == "ipc-call" {
+        let response = unsafe { bezel_clack_ipc_dispatch(args[3], args[4]) };
+        if response.starts_with("!") { return fail(response); }
+        println!("{}", response);
+        return 0;
+    }
+    let web = join(root, "web");
+    if kind(join(web.clone(), "index.html")) != 1 { return fail("missing web/index.html"); }
+    let files = walk(web, "");
+    if files.starts_with("!") { return fail(files); }
+    let manifest = "{\"app\":" + info.clone() + ",\"capabilities\":" + app.caps.clone() + ",\"assets\":[" + files + "]}";
+    if cmd == "inspect" { println!("{}", manifest); return 0; }
+    if cmd == "build" { return build_app(args[0], config, manifest, out, release); }
+    run_options(app, args, 3)
+}
+
+#[test]
+fn policy_is_positive_and_explicit() {
+    assert_eq!(permits(0, 1), 0);
+    assert_eq!(permits(2047, capability("invalid")), 0);
+    assert_eq!(permits(16, 32), 0);
+    assert_eq!(permits(16, 48), 0);
+    assert_eq!(permits(48, 48), 1);
+    assert_eq!(permits(1024, capability("ping")), 1);
+}
+
+#[test]
+fn directory_boundaries() {
+    assert_eq!(relative("./notes/"), "notes");
+    assert_eq!(relative("/etc/passwd"), "");
+    assert_eq!(relative("notes/../file"), "");
+    assert_eq!(relative("notes/./file"), "");
+    assert_eq!(relative("notes//file"), "");
+    assert_eq!(relative("C:\\data"), "");
+    assert_eq!(within_root("notes", "notes"), 1);
+    assert_eq!(within_root("notes/a.md", "notes"), 1);
+    assert_eq!(within_root("notes-other/a.md", "notes"), 0);
+}
+
+#[test]
+fn config_defaults_and_arrays() {
+    let empty = parse_config("[app]\nname=\"Small\"");
+    assert_eq!(empty.error, "");
+    assert_eq!(empty.mask, 0);
+    let app = parse_config("[app]\nname=\"My #1 app\" # hi\n[security]\ncapabilities = [\n \"fs:read\", \n \"fs:list\",\n]\nfs_roots = [\"./notes/\"]");
+    assert_eq!(app.error, "");
+    assert_eq!(app.name, "My #1 app");
+    assert_eq!(app.mask, 80);
+    assert_eq!(app.roots, "notes\n");
+}
+
+#[test]
+fn malformed_policies_fail_closed() {
+    let base: String = "[app]\nname=\"test\"\n[security]\n";
+    assert!(parse_config(base.clone() + "capabilities=[\"*\"]").error != "");
+    assert!(parse_config(base.clone() + "capabilities=[\"fs:read\"]").error != "");
+    assert!(parse_config(base.clone() + "capabilities=[false]").error != "");
+    assert!(parse_config(base.clone() + "fs_roots=[\"../notes\"]").error != "");
+    assert!(parse_config(base.clone() + "capabilities=[]\ncapabilities=[\"ping\"]").error != "");
+    assert!(parse_config(base.clone() + "capabilities=[]\n[capabilities]\nallow=[\"fs:write\"]").error != "");
+    assert!(parse_config(base + "unknown=42").error != "");
+}
