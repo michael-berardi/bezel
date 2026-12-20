@@ -38,7 +38,7 @@
 extern "C" {
 #endif
 
-#define BEZEL_VERSION "0.1.0"
+#define BEZEL_VERSION "0.2.0"
 #define BEZEL_ABI_VERSION 1
 
 #ifndef BEZEL_API
@@ -120,6 +120,7 @@ BEZEL_API int bezel_eval_js(const char *js);
 /* Delivers `json` (JSON text; NULL means null) to every listener added with
  * window.bezel.on(name, fn). Any thread. Events sent before the page has
  * loaded are dropped. Returns 0 when queued, -1 for a bad name or bad JSON. */
+BEZEL_API int bezel_plugin_emit_event(const char *name, const char *json);
 BEZEL_API int bezel_emit_event(const char *name, const char *json);
 
 /* ---- Native OS primitives ---------------------------------------------- */

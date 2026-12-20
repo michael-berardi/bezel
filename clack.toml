@@ -1,8 +1,10 @@
 [package]
 name = "bezel"
-version = "0.1.0"
+version = "0.2.0"
 
 [build]
+c_sources = []
+link_libs = []
 c_flags = ["-Iplatform"]
 macos_frameworks = ["Cocoa", "WebKit", "JavaScriptCore", "UniformTypeIdentifiers"]
 macos_c_sources = ["platform/macos/bezel_macos.m", "platform/bezel_clack_bridge.c"]

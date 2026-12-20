@@ -8,6 +8,8 @@
 #endif
 #include "clack_rt.h"
 #include "bezel_platform.h"
+#include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -50,10 +52,35 @@ int64_t bezel_bridge_register_asset(ClackString path, ClackString bytes) {
     return 0;
 }
 
+#ifdef BEZEL_HAS_APP_PLUGIN
+/* Return bezel_alloc'd JSON or bezel_ipc_error(), NULL if unhandled. */
+extern char *bezel_app_ipc(const char *cmd, const char *payload_json);
+extern void bezel_app_shutdown(void);
+static ClackString native_commands;
+
+/* The parser emits one canonical dotted command per line. Match the whole
+ * command, never just its prefix or a colon/dot alias. */
+static bool plugin_permits(const char *cmd) {
+    size_t len = strlen(cmd);
+    const char *line = native_commands.data, *end;
+    while (line && (end = strchr(line, '\n'))) {
+        if ((size_t)(end - line) == len && !memcmp(line, cmd, len)) return true;
+        line = end + 1;
+    }
+    return false;
+}
+#endif
+
 static int64_t grants;
 static ClackString app_dir, roots, info;
 void bezel_bridge_set_capabilities(int64_t mask, ClackString dir,
-                                   ClackString allowed, ClackString metadata) {
+                                   ClackString allowed, ClackString metadata,
+                                   ClackString commands) {
+#ifdef BEZEL_HAS_APP_PLUGIN
+    native_commands = clack_str_clone(commands);
+#else
+    (void)commands;
+#endif
     grants = mask;
     bezel_set_capabilities((uint32_t)mask & BEZEL_CAP_ALL);
     app_dir = clack_str_clone(dir);
@@ -68,6 +95,9 @@ int64_t bezel_bridge_window_set_title(ClackString s) { return bezel_window_set_t
 int64_t bezel_bridge_tray_set(ClackString s, ClackString tip) {
     return bezel_tray_set(s.len ? s.data : NULL, tip.len ? tip.data : NULL);
 }
+BEZEL_API int bezel_plugin_emit_event(const char *name, const char *json) {
+    return bezel_emit_event(name, json);
+}
 int64_t bezel_bridge_emit_event(ClackString name, ClackString json) {
     return bezel_emit_event(name.data, json.data);
 }
@@ -77,6 +107,14 @@ void bezel_bridge_quit(int64_t code) { bezel_quit((int)code); }
 extern ClackString bezel_clack_ipc_dispatch(ClackString, ClackString);
 static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     (void)ctx;
+#ifdef BEZEL_HAS_APP_PLUGIN
+    /* The platform has already validated the payload and dispatches built-ins
+     * separately. Ungranted native commands fall through to the default deny. */
+    if (!strncmp(cmd, "native.", 7) && plugin_permits(cmd)) {
+        char *reply = bezel_app_ipc(cmd, payload);
+        return reply ? reply : bezel_ipc_error("unknown command");
+    }
+#endif
     ClackString c = str(cmd), p = str(payload);
     ClackString result = bezel_clack_ipc_dispatch(c, p);
     clack_str_drop(&c);
@@ -104,6 +142,9 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
     cfg.vibrancy = !!(flags & 8);
     cfg.devtools = !!(flags & 16);
     cfg.headless = !!(flags & 32);
+#ifdef BEZEL_HAS_APP_PLUGIN
+    if (atexit(bezel_app_shutdown)) return BEZEL_EXIT_FAILED;
+#endif
     bezel_set_ipc_handler(on_ipc, NULL);
     return bezel_run(&cfg, NULL, eval.len ? eval.data : NULL,
                      shot.len ? shot.data : NULL, (int)timeout);

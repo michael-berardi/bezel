@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bezel 0.1 | native CLI, app policy and trusted IPC dispatcher.
+// Bezel 0.2 | native CLI, app policy and trusted IPC dispatcher.
 #[axiom] extern "C" fn bezel_quote(s: String) -> String;
 #[axiom] extern "C" fn bezel_bridge_register_asset(path: String, bytes: String) -> i64;
-#[axiom] extern "C" fn bezel_bridge_set_capabilities(mask: i64, dir: String, roots: String, metadata: String);
+#[axiom] extern "C" fn bezel_bridge_set_capabilities(mask: i64, dir: String, roots: String, metadata: String, native_commands: String);
 #[axiom] extern "C" fn bezel_bridge_set_csp(s: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_window_set_title(s: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_tray_set(s: String, tip: String) -> i64;
@@ -115,7 +115,19 @@ pub extern "C" fn bezel_clack_ipc_dispatch(cmd: String, payload: String) -> Stri
 struct App {
     name: String, version: String, title: String, width: i64, height: i64,
     flags: i64, csp: String, mask: i64, caps: String, roots: String, root_list: String,
+    native_commands: String, sources: Vec<String>, frameworks: String, libs: String,
     error: String
+}
+
+// Match the ASCII names understood by the platform and native linker.
+fn valid_name(name: String, extra: String) -> bool {
+    let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" + extra;
+    let mut i: usize = 0;
+    while i < name.len() {
+        if !chars.contains(name.slice(i, i + 1)) { return false; }
+        i += 1;
+    }
+    name != ""
 }
 
 // Restricted TOML grammar: sections, double-quoted strings, booleans,
@@ -136,7 +148,8 @@ fn strip_comment(line: String) -> String {
 
 fn parse_config(source: String) -> App {
     let mut app = App { name: "", version: "0.1.0", title: "", width: 1024, height: 720,
-        flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]", error: "" };
+        flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]",
+        native_commands: "", sources: Vec::new(), frameworks: "", libs: "", error: "" };
     let mut section = String::new();
     let mut seen = String::new();
     let mut sections = String::new();
@@ -144,7 +157,7 @@ fn parse_config(source: String) -> App {
     for entry in source.lines() {
         let line = pending.clone() + strip_comment(entry);
         if line == "" { continue; }
-        if line == "[app]" || line == "[window]" || line == "[security]" || line == "[capabilities]" {
+        if line == "[app]" || line == "[window]" || line == "[security]" || line == "[capabilities]" || line == "[native]" {
             if sections.contains(line.clone()) { app.error = "duplicate section: " + line; return app; }
             sections.push_str(line.clone());
             section = line;
@@ -188,15 +201,34 @@ fn parse_config(source: String) -> App {
             if key == "frameless" && raw == "true" { app.flags = app.flags | 2; }
             if key == "transparent" && raw == "true" { app.flags = app.flags | 4; }
             if key == "vibrancy" && raw == "true" { app.flags = app.flags | 8; }
-        } else if field == "[security]capabilities" || field == "[security]fs_roots" {
+        } else if field == "[security]capabilities" || field == "[security]fs_roots" ||
+                  field == "[native]c_sources" || field == "[native]macos_frameworks" || field == "[native]link_libs" {
             if !v.is_array() { app.error = "expected string array: " + key; return app; }
             let mut i: usize = 0;
             while i < v.len() {
                 let val = v.at(i).unwrap().as_str().unwrap_or("");
-                if key == "fs_roots" {
+                if key == "c_sources" {
+                    let path = relative(val.clone());
+                    if val.ends_with("/") || (!path.ends_with(".c") && !path.ends_with(".m")) {
+                        app.error = "invalid native source: " + val; return app;
+                    }
+                    app.sources.push(path);
+                } else if key == "macos_frameworks" || key == "link_libs" {
+                    if val.starts_with("-") || val.starts_with(".") || !valid_name(val.clone(), ".+") {
+                        app.error = "invalid native library or framework: " + val; return app;
+                    }
+                    if key == "macos_frameworks" { app.frameworks.push_str(quote(val) + ", "); }
+                    else { app.libs.push_str(quote(val) + ", "); }
+                } else if key == "fs_roots" {
                     let root = relative(val);
                     if root == "" { app.error = "invalid filesystem root"; return app; }
                     app.roots.push_str(root + "\n");
+                } else if val.starts_with("native:") {
+                    // One exact grant per command; no namespace or wildcard grants.
+                    if val.len() > 128 || val.ends_with(":") || val.contains("::") || !valid_name(val.clone(), ":/.") {
+                        app.error = "invalid native capability: " + val; return app;
+                    }
+                    app.native_commands.push_str(val.replace(":", ".") + "\n");
                 } else {
                     let bit = capability(val.clone());
                     if bit == 0 { app.error = "unknown capability: " + val; return app; }
@@ -205,7 +237,7 @@ fn parse_config(source: String) -> App {
                 i += 1;
             }
             if key == "fs_roots" { app.root_list = std::json::stringify(v); }
-            else { app.caps = std::json::stringify(v); }
+            else if key == "capabilities" { app.caps = std::json::stringify(v); }
         } else { app.error = "unknown field: " + field; return app; }
     }
     if app.title == "" { app.title = app.name.clone(); }
@@ -215,7 +247,7 @@ fn parse_config(source: String) -> App {
 }
 
 fn metadata(app: App) -> String {
-    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.1.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.2.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
 }
 
 // read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
@@ -252,7 +284,7 @@ fn walk(web: String, prefix: String) -> String {
 
 fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
 fn help() {
-    println!("Bezel 0.1.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
+    println!("Bezel 0.2.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
 }
 
 fn doctor(json: bool) {
@@ -261,10 +293,10 @@ fn doctor(json: bool) {
     if os == "macos" { backend = "AppKit + WKWebView"; }
     if os == "windows" { backend = "Win32 + WebView2"; }
     if json {
-        let report = "{\"bezel\":\"0.1.0\",\"clack\":\"0.2.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
+        let report = "{\"bezel\":\"0.2.0\",\"clack\":\"0.2.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
         println!("{}", report);
     } else {
-        println!("Bezel 0.1.0 · {} / {}\n{}\nClack 0.2.0 · capability engine v1", os, std::env::arch(), backend);
+        println!("Bezel 0.2.0 · {} / {}\n{}\nClack 0.2.0 · capability engine v1", os, std::env::arch(), backend);
     }
 }
 
@@ -297,8 +329,47 @@ fn stage_sources(home: String, tmp: String) -> bool {
     std::fs::copy(join(home, "platform/bezel_clack_bridge.c"), join(tmp, "platform/bridge_impl.h")).is_ok()
 }
 
-fn compile_app(home: String, tmp: String, config: String, manifest: String, out: String, release: bool) -> i32 {
+// Give each translation unit a private, generated filename. App paths never
+// enter TOML or overwrite the staged SDK, even with matching basenames.
+fn stage_native(root: String, tmp: String, app: App) -> String {
+    if app.sources.len() == 0 && app.frameworks == "" && app.libs == "" { return ""; }
+    let file = join(tmp.clone(), "clack.toml");
+    let mut project = std::fs::read_to_string(file.clone()).unwrap_or("");
+    if project == "" { return "cannot read SDK clack.toml"; }
+    if !project.contains("\nc_sources = [") || !project.contains("\nlink_libs = [") ||
+       !project.contains("\nc_flags = [") || !project.contains("\nmacos_frameworks = [") {
+        return "incompatible Bezel SDK: missing native build settings";
+    }
+    let mut units = String::new();
+    let mut index: usize = 0;
+    for path in app.sources {
+        let mut src = root.clone();
+        for part in path.split("/") {
+            src = join(src, part);
+            if kind(src.clone()) < 1 { return "missing or unsafe native source: " + path; }
+        }
+        let ext = if path.ends_with(".m") { "m" } else { "c" };
+        let unit = format!("plugin_{}.{}", index, ext);
+        if kind(src.clone()) != 1 || std::fs::copy(src, join(tmp.clone(), unit.clone())).is_err() {
+            return "cannot copy native source: " + path;
+        }
+        units.push_str(quote(unit) + ", ");
+        index += 1;
+    }
+    if units != "" {
+        project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_HAS_APP_PLUGIN=1\", ");
+        project = project.replace("\nc_sources = [", "\nc_sources = [" + units);
+    }
+    project = project.replace("\nmacos_frameworks = [", "\nmacos_frameworks = [" + app.frameworks);
+    project = project.replace("\nlink_libs = [", "\nlink_libs = [" + app.libs);
+    if std::fs::write(file, project).is_err() { return "cannot write native clack.toml"; }
+    ""
+}
+
+fn compile_app(home: String, tmp: String, root: String, app: App, config: String, manifest: String, out: String, release: bool) -> i32 {
     if !stage_sources(home, tmp.clone()) { return fail("missing Bezel source SDK; set BEZEL_HOME to the Bezel checkout"); }
+    let error = stage_native(root, tmp.clone(), app);
+    if error != "" { return fail(error); }
     let path = join(tmp.clone(), "platform/bezel_clack_bridge.c");
     if unsafe { bezel_write_bundle(path, config, manifest) } != 0 { return fail("cannot write embedded assets"); }
     let mut argv: Vec<String> = Vec::new();
@@ -317,7 +388,7 @@ fn compile_app(home: String, tmp: String, config: String, manifest: String, out:
     0
 }
 
-fn build_app(exe: String, config: String, manifest: String, out: String, release: bool) -> i32 {
+fn build_app(exe: String, root: String, app: App, config: String, manifest: String, out: String, release: bool) -> i32 {
     let bin = std::path::parent(std::fs::canonicalize(exe));
     let mut home = std::path::parent(bin.clone());
     if std::fs::exists(join(bin.clone(), "platform/bezel_clack_bridge.c")) {
@@ -328,7 +399,7 @@ fn build_app(exe: String, config: String, manifest: String, out: String, release
     let sdk = std::env::var("BEZEL_HOME").unwrap_or(home);
     let tmp = unsafe { bezel_stage() };
     if tmp == "" { return fail("cannot create private staging directory"); }
-    let code = compile_app(sdk, tmp.clone(), config, manifest, out, release);
+    let code = compile_app(sdk, tmp.clone(), root, app, config, manifest, out, release);
     std::fs::remove_dir_all(tmp);
     code
 }
@@ -370,7 +441,7 @@ fn main() -> i32 {
     if !embedded {
         if args.len() == 1 || args[1] == "--help" || args[1] == "-h" { help(); return 0; }
         cmd = args[1];
-        if cmd == "--version" || cmd == "-V" { println!("bezel 0.1.0"); return 0; }
+        if cmd == "--version" || cmd == "-V" { println!("bezel 0.2.0"); return 0; }
         if cmd == "doctor" {
             if args.len() > 3 || (args.len() == 3 && args[2] != "--json") { return fail("usage: bezel doctor [--json]"); }
             doctor(args.len() == 3);
@@ -406,7 +477,7 @@ fn main() -> i32 {
     let root = std::fs::canonicalize(dir);
     if root == "" { return fail("cannot resolve app directory"); }
     let info = metadata(app.clone());
-    unsafe { bezel_bridge_set_capabilities(app.mask, root.clone(), app.roots.clone(), info.clone()); }
+    unsafe { bezel_bridge_set_capabilities(app.mask, root.clone(), app.roots.clone(), info.clone(), app.native_commands.clone()); }
     if embedded {
         if args.len() == 2 && args[1] == "--manifest" { println!("{}", unsafe { bezel_embedded_manifest() }); return 0; }
         if unsafe { bezel_load_embedded() } != 0 { return fail("cannot register embedded assets"); }
@@ -418,13 +489,13 @@ fn main() -> i32 {
         println!("{}", response);
         return 0;
     }
-    let web = join(root, "web");
+    let web = join(root.clone(), "web");
     if kind(join(web.clone(), "index.html")) != 1 { return fail("missing web/index.html"); }
     let files = walk(web, "");
     if files.starts_with("!") { return fail(files); }
     let manifest = "{\"app\":" + info.clone() + ",\"capabilities\":" + app.caps.clone() + ",\"assets\":[" + files + "]}";
     if cmd == "inspect" { println!("{}", manifest); return 0; }
-    if cmd == "build" { return build_app(args[0], config, manifest, out, release); }
+    if cmd == "build" { return build_app(args[0], root, app, config, manifest, out, release); }
     run_options(app, args, 3)
 }
 
@@ -473,4 +544,21 @@ fn malformed_policies_fail_closed() {
     assert!(parse_config(base.clone() + "capabilities=[]\ncapabilities=[\"ping\"]").error != "");
     assert!(parse_config(base.clone() + "capabilities=[]\n[capabilities]\nallow=[\"fs:write\"]").error != "");
     assert!(parse_config(base + "unknown=42").error != "");
+}
+
+#[test]
+fn native_config_and_policy() {
+    let base: String = "[app]\nname=\"Native\"\n[security]\n";
+    let app = parse_config(base.clone() + "capabilities=[\"ping\",\"native:audio:start\"]\n[native]\nc_sources=[\"plugin.c\",\"./src/audio.m\"]\nmacos_frameworks=[\"AVFoundation\"]\nlink_libs=[\"sqlite3\",\"util\"]");
+    assert_eq!(app.error, "");
+    assert_eq!(app.native_commands, "native.audio.start\n");
+    assert_eq!(app.mask, 1024);
+    assert_eq!(app.sources.len(), 2);
+    assert_eq!(app.sources[1], "src/audio.m");
+    assert!(parse_config(base.clone() + "capabilities=[\"native:*\"]").error != "");
+    assert!(parse_config(base.clone() + "capabilities=[\"native:add\\nother\"]").error != "");
+    let native = base + "[native]\n";
+    assert!(parse_config(native.clone() + "c_sources=[\"../out.c\"]").error != "");
+    assert!(parse_config(native.clone() + "link_libs=[\"-flag\"]").error != "");
+    assert!(parse_config(native + "macos_frameworks=[42]").error != "");
 }

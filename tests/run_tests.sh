@@ -23,7 +23,7 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.1.0'
+equal "$("$B" --version)" 'bezel 0.2.0'
 "$B" --help | grep -q 'ipc-call'
 "$B" doctor --json >"$tmp/doctor.json"
 "$B" inspect "$hello" --json >"$tmp/inspect.json"
@@ -102,4 +102,61 @@ equal "$("$B" run "$notes" --headless --eval "(await window.bezel.invoke('fs.rea
     equal "$("$bin" --headless --eval "[location.protocol,document.title,await window.bezel.invoke('fs.list',{path:'notes'}).then(()=>true,()=>false)]" --auto-exit-ms 15000)" '["bezel:","Hello Desktop",false]'
 )
 echo 'PASS standalone native bundle, embedded manifest, origin and policy'
+# Build the plugin into the executable, then run without the source tree.
+(
+    plugin_tmp=$(mktemp -d /tmp/bezel-plugin.XXXXXX)
+    trap 'rm -rf "$plugin_tmp"' EXIT
+    mkdir -p "$plugin_tmp/app/web"
+    echo '<!doctype html><title>Native test</title>' >"$plugin_tmp/app/web/index.html"
+    cat >"$plugin_tmp/app/bezel.toml" <<'TOML'
+[app]
+name = "Native test"
+[security]
+capabilities = ["native:add"]
+[native]
+c_sources = ["plugin.c"]
+macos_frameworks = ["CoreGraphics"]
+TOML
+    if [ "$(uname -s)" = Darwin ]; then
+        echo 'link_libs = ["sqlite3"]' >>"$plugin_tmp/app/bezel.toml"
+    fi
+    cat >"$plugin_tmp/app/plugin.c" <<'C'
+#include "bezel_platform.h"
+#ifdef __APPLE__
+#include <sqlite3.h>
+#include <CoreGraphics/CoreGraphics.h>
+#endif
+#include <stdio.h>
+#include <string.h>
+#ifndef BEZEL_HAS_APP_PLUGIN
+#error missing plugin flag
+#endif
+extern int bezel_plugin_emit_event(const char *, const char *);
+char *bezel_app_ipc(const char *cmd, const char *payload) {
+    int a, b;
+#ifdef __APPLE__
+    if (!sqlite3_libversion_number() || !CGRectIsEmpty(CGRectZero))
+        return bezel_ipc_error("native dependency check failed");
+#endif
+    if (strcmp(cmd, "native.add") ||
+        sscanf(payload, "{\"a\":%d,\"b\":%d}", &a, &b) != 2)
+        return bezel_ipc_error("unexpected input");
+    char *out = bezel_alloc(32);
+    snprintf(out, 32, "%d", a + b);
+    bezel_plugin_emit_event("sum", out);
+    return out;
+}
+void bezel_app_shutdown(void) { fputs("shutdown\n", stderr); }
+C
+    ./build/bezel build -o "$plugin_tmp/standalone" "$plugin_tmp/app"
+    rm -rf "$plugin_tmp/app"
+    result=$("$plugin_tmp/standalone" --headless --eval "await window.bezel.invoke('native.add', {a: 19, b: 23})" 2>"$plugin_tmp/log")
+    test "$result" = '42'
+    grep -qx shutdown "$plugin_tmp/log"
+    event=$("$plugin_tmp/standalone" --headless --auto-exit-ms 5000 --eval "await new Promise(resolve => { window.bezel.on('sum', resolve); window.bezel.invoke('native.add', {a: 4, b: 5}) })" 2>"$plugin_tmp/log")
+    test "$event" = '9'
+    denied=$("$plugin_tmp/standalone" --headless --eval "await window.bezel.invoke('native.ad').catch(e => e.message)" 2>"$plugin_tmp/log")
+    test "$denied" = '"capability denied: native:ad"'
+    echo 'PASS standalone native plugin, exact sum, events, command policy and shutdown'
+)
 echo '100% PASS'
