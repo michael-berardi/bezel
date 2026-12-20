@@ -23,7 +23,7 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.4.0'
+equal "$("$B" --version)" 'bezel 0.4.1'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -39,7 +39,7 @@ tmp, hello, new = map(pathlib.Path, sys.argv[1:])
 d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
-assert d['bezel'] == '0.4.0' and d['clack'] == '0.3.0' and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.4.1' and d['clack'] == '0.4.1' and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -196,7 +196,7 @@ for built in "$B" "$bin"; do
     strip "$tmp/stripped"
     size=$(wc -c <"$tmp/stripped" | tr -d ' ')
     echo "  stripped $(basename "$built"): $size bytes"
-    # 310 KiB. Before the mirror, v0.4.0 stripped to about 255 KiB on macOS arm64.
+    # 310 KiB. Before the mirror, v0.4.1 stripped to about 255 KiB on macOS arm64.
     [[ $(uname -s) != Darwin || $size -le 317440 ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'
