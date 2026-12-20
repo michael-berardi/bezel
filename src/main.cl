@@ -247,7 +247,7 @@ fn parse_config(source: String) -> App {
 }
 
 fn metadata(app: App) -> String {
-    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.2.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.3.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
 }
 
 // read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
@@ -284,7 +284,7 @@ fn walk(web: String, prefix: String) -> String {
 
 fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
 fn help() {
-    println!("Bezel 0.2.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
+    println!("Bezel 0.3.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
 }
 
 fn doctor(json: bool) {
@@ -293,10 +293,10 @@ fn doctor(json: bool) {
     if os == "macos" { backend = "AppKit + WKWebView"; }
     if os == "windows" { backend = "Win32 + WebView2"; }
     if json {
-        let report = "{\"bezel\":\"0.2.0\",\"clack\":\"0.2.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
+        let report = "{\"bezel\":\"0.3.0\",\"clack\":\"0.3.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
         println!("{}", report);
     } else {
-        println!("Bezel 0.2.0 · {} / {}\n{}\nClack 0.2.0 · capability engine v1", os, std::env::arch(), backend);
+        println!("Bezel 0.3.0 · {} / {}\n{}\nClack 0.3.0 · capability engine v1", os, std::env::arch(), backend);
     }
 }
 
@@ -441,7 +441,7 @@ fn main() -> i32 {
     if !embedded {
         if args.len() == 1 || args[1] == "--help" || args[1] == "-h" { help(); return 0; }
         cmd = args[1];
-        if cmd == "--version" || cmd == "-V" { println!("bezel 0.2.0"); return 0; }
+        if cmd == "--version" || cmd == "-V" { println!("bezel 0.3.0"); return 0; }
         if cmd == "doctor" {
             if args.len() > 3 || (args.len() == 3 && args[2] != "--json") { return fail("usage: bezel doctor [--json]"); }
             doctor(args.len() == 3);

@@ -23,7 +23,7 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.2.0'
+equal "$("$B" --version)" 'bezel 0.3.0'
 "$B" --help | grep -q 'ipc-call'
 "$B" doctor --json >"$tmp/doctor.json"
 "$B" inspect "$hello" --json >"$tmp/inspect.json"
@@ -38,7 +38,7 @@ tmp, hello, new = map(pathlib.Path, sys.argv[1:])
 d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
-assert d['clack'] == '0.2.0' and d['arch'] and d['capability_engine']
+assert d['clack'] == '0.3.0' and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())

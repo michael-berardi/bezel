@@ -2,7 +2,7 @@
 
 **The native, capability-scoped desktop UI shell for Clack — 21×–30× faster to build, 25× smaller, and 866 MiB cleaner than Tauri 2, with zero bundled Chromium.**
 
-Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.2.0`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in ~1 second as a single tiny native binary.
+Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.3.0`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in ~1 second as a single tiny native binary.
 
 - **21.3×–30.0× faster release builds than Tauri 2:** `1.41 s` cold `--no-cache` shell build (*n=3*) / `1.00 s` standalone app build with cached Clack runtime (*n=5*) vs `30.02 s` Tauri 2 cold build (*n=1*); `0.97 s` web-edit rebuild vs `6.86 s` Tauri 2 edit rebuild (**7.1× faster**).
 - **25.3× smaller stripped native binaries than Tauri 2:** `258.4 KiB` standalone Bezel app vs `6.39 MiB` stripped (`9.43 MiB` unstripped, **37.4× smaller**) Tauri 2 app.
@@ -11,7 +11,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.2.0`) wit
 - **Fail-closed capability security:** Every capability (`ping`, `app:info`, `window:title`, `clipboard:read`, `clipboard:write`, `dialog`, `fs:list`, `fs:read`, `fs:write`, `crypto:sha256`, `json:canonical`) is denied by default unless explicitly listed under `[security]` in `bezel.toml`. Filesystem access enforces `realpath` + `O_NOFOLLOW` confinement, rejecting `..` traversal, symlinks, and hardlinks.
 - **Agent-first desktop control surface:** Built-in `--headless`, `--eval <js>`, `--screenshot <png>`, `bezel ipc-call`, and `bezel inspect --json` let AI coding agents drive and visually verify desktop apps deterministically (`230.0 ms` cold WKWebView + round-trip JS↔Clack IPC).
 
-> **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.2.0](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.3.0](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
@@ -19,7 +19,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.2.0`) wit
 
 Measured locally on `macOS 27.0.1 arm64` (18 cores) using [`bench/run_bench.sh`](bench/run_bench.sh) (`bench/results/apple-silicon-arm64.json`). Tauri 2 was measured (*n=1*) on the same machine via `cargo build --release` on a minimal Tauri 2 desktop app (`--tauri-dir`). All sizes use binary KiB (`1,024 B`) and MiB (`1,048,576 B`).
 
-| Metric | **Bezel 0.1.0 (Clack 0.2.0)** | **Tauri 2 (default `--release`)** | **Bezel Win** |
+| Metric | **Bezel 0.3.0 (Clack 0.3.0)** | **Tauri 2 (default `--release`)** | **Bezel Win** |
 |---|---:|---:|---|
 | Cold `--no-cache` shell release build | **1.41 s** *(1,409.2 ms, n=3)* | 30.02 s *(30,016.1 ms, n=1)* | **21.3× faster** |
 | Standalone app release build (cached Clack runtime) | **1.00 s** *(1,000.6 ms, n=5)* | 30.02 s *(30,016.1 ms, n=1)* | **30.0× faster** |
@@ -42,7 +42,7 @@ Measured locally on `macOS 27.0.1 arm64` (18 cores) using [`bench/run_bench.sh`]
 
 ## Quick Start
 
-Requires [Clack 0.2.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.3.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
