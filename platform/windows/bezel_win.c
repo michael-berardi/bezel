@@ -17,6 +17,11 @@
  * into an IStream; Range requests get the whole body; the tray has an icon
  * and tooltip only, so `title` is the tooltip when `tooltip` is NULL.
  *
+ * Mirror gap: headless and mirror runs keep their WebView2 profile in a
+ * separate "-headless" user-data folder. That never touches the app's own
+ * profile, but unlike macOS and Linux it is reused by the next mirror run
+ * instead of being discarded. The mirror path is not yet run on Windows.
+ *
  * WebView2 does not run its callbacks re-entrantly, so IPC messages are
  * re-posted to the window and handled from the plain message loop. That lets
  * an IPC handler open a modal dialog or call bezel_screenshot_png.
@@ -547,9 +552,7 @@ static void bz_eval_result(int ok, const char *text)
     bezel__g.eval_sink = NULL;
     bz.eval_stage = 0;
     if (ok) {
-        fputs(text, stdout);
-        fputc('\n', stdout);
-        fflush(stdout);
+        bezel__eval_done(text);
     } else {
         fprintf(stderr, "bezel: eval failed: %s\n", text);
         bz.failed = TRUE;

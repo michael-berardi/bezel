@@ -19,6 +19,9 @@
  * script messages carry no frame information in this WebKitGTK API, so the
  * trust check uses the main-frame URL (keep the default CSP, which blocks
  * foreign frames, unless you trust what you embed).
+ *
+ * Mirror mode uses the headless path (ephemeral web context, offscreen
+ * window) and the shared code in bezel_platform.h. Not yet run on Linux.
  */
 #include <gtk/gtk.h>
 #include <jsc/jsc.h>
@@ -228,9 +231,7 @@ static void bz_eval_result(int ok, const char *text)
 {
     bezel__g.eval_sink = NULL;
     if (ok) {
-        fputs(text, stdout);
-        fputc('\n', stdout);
-        fflush(stdout);
+        bezel__eval_done(text);
     } else {
         g_printerr("bezel: eval failed: %s\n", text);
         bz.failed = TRUE;

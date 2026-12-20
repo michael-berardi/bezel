@@ -8,6 +8,7 @@
 #endif
 #include "clack_rt.h"
 #include "bezel_platform.h"
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -60,9 +61,9 @@ static ClackString native_commands;
 
 /* The parser emits one canonical dotted command per line. Match the whole
  * command, never just its prefix or a colon/dot alias. */
-static bool plugin_permits(const char *cmd) {
+static bool listed(ClackString list, const char *cmd) {
     size_t len = strlen(cmd);
-    const char *line = native_commands.data, *end;
+    const char *line = list.data, *end;
     while (line && (end = strchr(line, '\n'))) {
         if ((size_t)(end - line) == len && !memcmp(line, cmd, len)) return true;
         line = end + 1;
@@ -104,13 +105,76 @@ int64_t bezel_bridge_emit_event(ClackString name, ClackString json) {
 int64_t bezel_bridge_eval_js(ClackString s) { return bezel_eval_js(s.data); }
 void bezel_bridge_quit(int64_t code) { bezel_quit((int)code); }
 
+/* Mirror mode: a hidden, non-persistent, effect-denied twin of the app. The
+ * policy is bezel_clack_mirror_gate in src/main.cl; every page command asks
+ * it before anything else runs. Nothing here runs in a normal launch. */
+extern int64_t bezel_clack_mirror_gate(ClackString);
+static bool mirror, mirror_json;
+static int64_t mirror_denied, want_w, want_h;
+static ClackString hot_css, hot_js;
+static ClackString mirror_allow; /* native commands the operator calls read-only */
+static ClackString mirror_page; /* what the prelude saw: url and viewport */
+
+/* Run options the Clack parser passes on. Returns the number of arguments
+ * used, or less than 1 after reporting an unknown option or a bad value. */
+int64_t bezel_bridge_option(ClackString arg, ClackString value) {
+    static const char *const names[] = { "--mirror", "--json", "--width", "--height",
+                                         "--hot-css", "--hot-js", "--allow-mirror-read" };
+    const char *a = arg.data, *problem = "unknown option";
+    int which = 0;
+    while (which < 7 && strcmp(a, names[which])) ++which;
+    if (which == 0) mirror = true;
+    if (which == 1) mirror_json = true;
+    if (which < 2) return 1;
+    if (which == 7) goto bad;
+    problem = "missing or invalid value";
+    if (!value.len || !clean(value)) goto bad;
+    if (which < 4) {
+        char *end;
+        long n = strtol(value.data, &end, 10);
+        if (*end || n < 1 || n > 16384) goto bad;
+        if (which == 2) want_w = n; else want_h = n;
+    } else if (which < 6) {
+        *(which == 4 ? &hot_css : &hot_js) = clack_str_clone(value);
+    } else {
+        if (!mirror_allow.data) mirror_allow = clack_str_new();
+        for (size_t i = 0; i < value.len; ++i)
+            clack_str_push_char(&mirror_allow, value.data[i] == ':' ? '.' : value.data[i]);
+        clack_str_push_char(&mirror_allow, '\n');
+    }
+    return 2;
+bad:
+    fprintf(stderr, "bezel: %s: %s\n", problem, a);
+    return 0;
+}
+
 extern ClackString bezel_clack_ipc_dispatch(ClackString, ClackString);
 static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     (void)ctx;
+    if (mirror) {
+        if (!strcmp(cmd, "bezel.mirror.page")) { /* sent by the prelude */
+            if (mirror_page.data) clack_str_drop(&mirror_page);
+            mirror_page = str(payload);
+            return NULL;
+        }
+        ClackString name = str(cmd);
+        bool permitted = bezel_clack_mirror_gate(name) == 1;
+        clack_str_drop(&name);
+#ifdef BEZEL_HAS_APP_PLUGIN
+        if (!strncmp(cmd, "native.", 7) && listed(mirror_allow, cmd)) permitted = true;
+#endif
+        if (!permitted) { /* command names are at most 128 safe ASCII bytes */
+            char denial[192];
+            snprintf(denial, sizeof denial,
+                     "{\"ok\":false,\"denied_by\":\"mirror\",\"command\":\"%s\"}", cmd);
+            ++mirror_denied;
+            return bezel_ipc_error(denial);
+        }
+    }
 #ifdef BEZEL_HAS_APP_PLUGIN
     /* The platform has already validated the payload and dispatches built-ins
      * separately. Ungranted native commands fall through to the default deny. */
-    if (!strncmp(cmd, "native.", 7) && plugin_permits(cmd)) {
+    if (!strncmp(cmd, "native.", 7) && listed(native_commands, cmd)) {
         char *reply = bezel_app_ipc(cmd, payload);
         return reply ? reply : bezel_ipc_error("unknown command");
     }
@@ -130,22 +194,87 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     return out;
 }
 
+/* One member of a JSON object as JSON text, or "null". */
+static ClackString member(const char *json, const char *key) {
+    ClackString text = str(json ? json : ""), name = str(key), error = clack_str_new();
+    ClackJson *root = clack_json_parse(text, &error);
+    ClackJson *value = root ? clack_json_object_get(root, name) : NULL;
+    ClackString out = value ? clack_json_stringify(value) : str("null");
+    if (root) clack_json_free(root);
+    clack_str_drop(&text);
+    clack_str_drop(&name);
+    clack_str_drop(&error);
+    return out;
+}
+
+/* The prelude hot-swaps CSS and JS after the page has loaded, before the eval
+ * and the screenshot, then reports the page it sees. A mirror always ends:
+ * with its work, or at a deadline. */
+static bool hot_file(ClackString path, ClackString *text) {
+    ClackString error = clack_str_new();
+    if (clack_fs_read_to_string(path, text, &error) && clean(*text)) return true;
+    fprintf(stderr, "bezel: cannot read %s\n", path.data);
+    return false;
+}
+static int64_t mirror_run(BezelWindowConfig *cfg, ClackString eval, ClackString shot, int64_t timeout) {
+    ClackString pre = clack_str_new(), text = clack_str_new();
+    if (hot_css.len) {
+        if (!hot_file(hot_css, &text)) return BEZEL_EXIT_FAILED;
+        ClackString css = bezel_quote(text);
+        clack_str_push_cstr(&pre, "{let s=document.getElementById('__bezel_mirror_hot_css');"
+            "if(!s){s=document.createElement('style');s.id='__bezel_mirror_hot_css';"
+            "(document.head||document.documentElement).appendChild(s)}s.textContent=");
+        clack_str_push_str(&pre, css);
+        clack_str_push_cstr(&pre, "}\n");
+    }
+    if (hot_js.len) {
+        if (!hot_file(hot_js, &text)) return BEZEL_EXIT_FAILED;
+        clack_str_push_cstr(&pre, "await (async function(){\n");
+        clack_str_push_str(&pre, text);
+        clack_str_push_cstr(&pre, "\n})();\n");
+    }
+    clack_str_push_cstr(&pre, "await window.bezel.invoke('bezel.mirror.page',{url:location.href,"
+        "viewport:{width:innerWidth,height:innerHeight}});");
+    bezel_set_capabilities(0);
+    bezel_set_mirror(pre.data);
+    cfg->headless = 1;
+    int64_t code = bezel_run(cfg, NULL, eval.len ? eval.data : "null",
+                             shot.len ? shot.data : NULL, timeout ? (int)timeout : 30000);
+    const char *value = eval.len ? bezel_mirror_result() : NULL;
+    if (!mirror_json) {
+        if (value) puts(value);
+        return code;
+    }
+    ClackString app = member(info.data, "name"), url = member(mirror_page.data, "url");
+    ClackString view = member(mirror_page.data, "viewport"), png = bezel_quote(shot);
+    printf("{\"ok\":%s,\"mirror\":true,\"app\":%s,\"url\":%s,\"viewport\":%s,\"eval\":%s,"
+           "\"screenshot\":%s,\"denied_count\":%lld,\"effect_denied\":true}\n",
+           code ? "false" : "true", app.data, url.data, view.data, value ? value : "null",
+           shot.len && !code ? png.data : "null", (long long)mirror_denied);
+    return code;
+}
+
 int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
                          ClackString eval, ClackString shot, int64_t timeout) {
     BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
     cfg.title = title.data;
-    cfg.width = (int32_t)w;
-    cfg.height = (int32_t)h;
+    cfg.width = (int32_t)(want_w ? want_w : w);
+    cfg.height = (int32_t)(want_h ? want_h : h);
     cfg.resizable = !!(flags & 1);
     cfg.frameless = !!(flags & 2);
     cfg.transparent = !!(flags & 4);
     cfg.vibrancy = !!(flags & 8);
     cfg.devtools = !!(flags & 16);
     cfg.headless = !!(flags & 32);
+    if (!mirror && (mirror_json || hot_css.len || hot_js.len || mirror_allow.len)) {
+        fputs("bezel: mirror options need --mirror\n", stderr);
+        return BEZEL_EXIT_FAILED;
+    }
 #ifdef BEZEL_HAS_APP_PLUGIN
     if (atexit(bezel_app_shutdown)) return BEZEL_EXIT_FAILED;
 #endif
     bezel_set_ipc_handler(on_ipc, NULL);
+    if (mirror) return mirror_run(&cfg, eval, shot, timeout);
     return bezel_run(&cfg, NULL, eval.len ? eval.data : NULL,
                      shot.len ? shot.data : NULL, (int)timeout);
 }

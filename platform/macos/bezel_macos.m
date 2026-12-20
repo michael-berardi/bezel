@@ -791,9 +791,10 @@ static NSString *BZSyntaxError(NSString *functionBody)
         inner = _evalJS;
     }
     NSString *body = [NSString stringWithFormat:
-        @"const __v = await (async function(){\n%@\n})();\n"
+        @"%@\nconst __v = await (async function(){\n%@\n})();\n"
          "const __s = JSON.stringify(__v);\n"
-         "return __s === undefined ? 'null' : __s;", inner];
+         "return __s === undefined ? 'null' : __s;",
+        BZStr(bezel__g.prelude) ?: @"", inner];
     __weak BezelApp *weak = self;
     [_webView callAsyncJavaScript:body
                         arguments:nil
@@ -823,9 +824,7 @@ static NSString *BZSyntaxError(NSString *functionBody)
     } else {
         NSString *json = [result isKindOfClass:NSString.class] ? result
                                                                : @"null";
-        fputs(json.UTF8String ?: "null", stdout);
-        fputc('\n', stdout);
-        fflush(stdout);
+        bezel__eval_done(json.UTF8String ?: "null");
     }
     [self runScreenshot];
 }

@@ -113,6 +113,17 @@ BEZEL_API char *bezel_ipc_error(const char *message);
 
 BEZEL_API void bezel_set_capabilities(uint32_t caps);
 
+/* Mirror mode, for a disposable twin of the app. Call before bezel_run and
+ * run headless. Every bezel.* page command then goes to the IPC handler
+ * instead of running, so the host decides (and can deny) all of them.
+ * `prelude_js` (statements, may be NULL; borrowed, so keep it alive until
+ * bezel_run returns) runs after the page has loaded and before the startup
+ * eval. The eval result is kept for bezel_mirror_result()
+ * (NULL until an eval succeeds) instead of being printed. A prelude that
+ * does not parse or that throws fails the eval. */
+BEZEL_API void bezel_set_mirror(const char *prelude_js);
+BEZEL_API const char *bezel_mirror_result(void);
+
 /* Runs JavaScript in the page; the result is discarded. Any thread.
  * Returns 0 when queued, -1 when there is no page or `js` is not UTF-8. */
 BEZEL_API int bezel_eval_js(const char *js);
@@ -259,6 +270,9 @@ static struct {
     char *csp; /* NULL means the default */
     int headless;
     int diag;
+    int mirror;
+    const char *prelude; /* mirror: runs before the startup eval; borrowed */
+    char *eval_out; /* mirror: the startup eval result */
     char entry_origin[256]; /* extra trusted origin, or "" */
     /* Linux/Windows headless eval: result arrives over the bridge. */
     void (*eval_sink)(int ok, const char *text);
@@ -842,6 +856,27 @@ void bezel_set_ipc_handler(BezelIpcHandler handler, void *ctx)
 
 void bezel_set_capabilities(uint32_t caps) { bezel__g.caps = caps; }
 
+void bezel_set_mirror(const char *prelude_js)
+{
+    bezel__g.mirror = 1;
+    bezel__g.prelude = prelude_js;
+}
+
+const char *bezel_mirror_result(void) { return bezel__g.eval_out; }
+
+/* Every backend reports a successful startup eval through here. */
+BEZEL__INTERNAL void bezel__eval_done(const char *json)
+{
+    if (bezel__g.mirror) {
+        free(bezel__g.eval_out);
+        bezel__g.eval_out = bezel__strdup(json);
+        return;
+    }
+    fputs(json, stdout);
+    fputc('\n', stdout);
+    fflush(stdout);
+}
+
 /* An error reply is the message behind a 0x01 byte, which no JSON text can
  * start with. */
 char *bezel_ipc_error(const char *message)
@@ -897,6 +932,12 @@ BEZEL__INTERNAL char *bezel__builtin(const char *cmd, const char *payload)
     const char *sub = cmd + 6;
     uint32_t caps = bezel__g.caps;
 
+    /* A mirror runs no built-in except its own plumbing: the host sees, and
+     * answers for, everything else. */
+    if (bezel__g.mirror && strcmp(sub, "log") && strcmp(sub, "__eval"))
+        return bezel__g.handler
+            ? bezel__g.handler(cmd, payload, bezel__g.handler_ctx)
+            : bezel_ipc_error("denied by mirror");
     if (!strcmp(sub, "window.setTitle")) {
         char *title;
         int rc;
@@ -1066,6 +1107,11 @@ BEZEL__INTERNAL size_t bezel__expr_len(const char *src)
 
 BEZEL__INTERNAL void bezel__buf_eval_fn(BezelBuf *b, const char *src, int expr)
 {
+    if (bezel__g.prelude) { /* mirror: runs first, probed with the source */
+        bezel__buf_str(b, "(async function(){\n");
+        bezel__buf_str(b, bezel__g.prelude);
+        bezel__buf_str(b, "\nreturn ");
+    }
     bezel__buf_str(b, "(async function(){");
     if (expr) {
         bezel__buf_str(b, "return (\n");
@@ -1077,6 +1123,7 @@ BEZEL__INTERNAL void bezel__buf_eval_fn(BezelBuf *b, const char *src, int expr)
         bezel__buf_str(b, "\n");
     }
     bezel__buf_str(b, "})");
+    if (bezel__g.prelude) bezel__buf_str(b, "()})");
 }
 
 /* Defines the function without calling it: evaluating this fails only when

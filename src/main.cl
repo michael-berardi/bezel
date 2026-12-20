@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bezel 0.2 | native CLI, app policy and trusted IPC dispatcher.
+// Bezel 0.4 | native CLI, app policy and trusted IPC dispatcher.
 #[axiom] extern "C" fn bezel_quote(s: String) -> String;
 #[axiom] extern "C" fn bezel_bridge_register_asset(path: String, bytes: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_set_capabilities(mask: i64, dir: String, roots: String, metadata: String, native_commands: String);
@@ -9,6 +9,7 @@
 #[axiom] extern "C" fn bezel_bridge_emit_event(name: String, json: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_eval_js(s: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_quit(code: i64);
+#[axiom] extern "C" fn bezel_bridge_option(arg: String, value: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_run(title: String, width: i64, height: i64, flags: i64, eval: String, shot: String, timeout: i64) -> i64;
 #[axiom] extern "C" fn bezel_grants() -> i64;
 #[axiom] extern "C" fn bezel_roots() -> String;
@@ -47,6 +48,24 @@ fn permits(mask: i64, required: i64) -> i64
     ensures { result >= 0 && result <= 1 }
 {
     if required != 0 && (mask & required) == required { 1 } else { 0 }
+}
+
+// A mirror is a disposable twin of the app. It permits only commands that
+// cannot change anything: fs:read, fs:list, crypto:sha256, json:canonical,
+// app:info and ping. Everything else is denied, granted or not.
+#[total]
+fn mirror_permits(bit: i64) -> i64
+    requires { bit >= 0 }
+    ensures { result >= 0 && result <= 1 }
+{
+    if bit != 0 && (bit & 2000) == bit { 1 } else { 0 }
+}
+
+// The native bridge asks before any page command runs in a mirror. Unknown,
+// built-in bezel.* and native.* commands have no bit, so they are denied.
+#[no_mangle]
+pub extern "C" fn bezel_clack_mirror_gate(cmd: String) -> i64 {
+    mirror_permits(capability(cmd.replace(".", ":")))
 }
 
 #[total]
@@ -247,7 +266,7 @@ fn parse_config(source: String) -> App {
 }
 
 fn metadata(app: App) -> String {
-    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.3.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.4.0\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
 }
 
 // read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
@@ -284,7 +303,7 @@ fn walk(web: String, prefix: String) -> String {
 
 fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
 fn help() {
-    println!("Bezel 0.3.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools");
+    println!("Bezel 0.4.0 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>");
 }
 
 fn doctor(json: bool) {
@@ -293,10 +312,10 @@ fn doctor(json: bool) {
     if os == "macos" { backend = "AppKit + WKWebView"; }
     if os == "windows" { backend = "Win32 + WebView2"; }
     if json {
-        let report = "{\"bezel\":\"0.3.0\",\"clack\":\"0.3.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
+        let report = "{\"bezel\":\"0.4.0\",\"clack\":\"0.3.0\",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
         println!("{}", report);
     } else {
-        println!("Bezel 0.3.0 · {} / {}\n{}\nClack 0.3.0 · capability engine v1", os, std::env::arch(), backend);
+        println!("Bezel 0.4.0 · {} / {}\n{}\nClack 0.4.0 · capability engine v1", os, std::env::arch(), backend);
     }
 }
 
@@ -404,6 +423,8 @@ fn build_app(exe: String, root: String, app: App, config: String, manifest: Stri
     code
 }
 
+// The bridge owns the options this loop does not know: --width, --height
+// and the mirror set. It reports how many arguments it used.
 fn run_options(app: App, args: Vec<String>, start: usize) -> i32 {
     let mut flags = app.flags;
     let mut eval = String::new();
@@ -424,7 +445,13 @@ fn run_options(app: App, args: Vec<String>, start: usize) -> i32 {
                 if ms < 1 || ms > 2147483647 { return fail("invalid timeout"); }
             }
             i += 1;
-        } else { return fail("unknown option: " + arg); }
+        } else {
+            let mut value = String::new();
+            if i < args.len() { value = args[i]; }
+            let used = unsafe { bezel_bridge_option(arg, value) };
+            if used < 1 { return 1; }
+            i += (used - 1) as usize;
+        }
     }
     if app.csp != "" && unsafe { bezel_bridge_set_csp(app.csp) } != 0 { return fail("cannot set CSP"); }
     unsafe { bezel_bridge_run(app.title, app.width, app.height, flags, eval, shot, ms) as i32 }
@@ -441,7 +468,7 @@ fn main() -> i32 {
     if !embedded {
         if args.len() == 1 || args[1] == "--help" || args[1] == "-h" { help(); return 0; }
         cmd = args[1];
-        if cmd == "--version" || cmd == "-V" { println!("bezel 0.3.0"); return 0; }
+        if cmd == "--version" || cmd == "-V" { println!("bezel 0.4.0"); return 0; }
         if cmd == "doctor" {
             if args.len() > 3 || (args.len() == 3 && args[2] != "--json") { return fail("usage: bezel doctor [--json]"); }
             doctor(args.len() == 3);
@@ -467,7 +494,8 @@ fn main() -> i32 {
             if args.len() > 4 || (args.len() == 4 && args[3] != "--json") { return fail("usage: bezel inspect <dir> [--json]"); }
         } else if cmd == "ipc-call" {
             if args.len() != 5 { return fail("usage: bezel ipc-call <dir> <cmd> <json>"); }
-        } else if cmd != "run" { return fail("unknown command: " + cmd); }
+        } else if cmd == "mirror" { unsafe { bezel_bridge_option("--mirror", ""); } }
+        else if cmd != "run" { return fail("unknown command: " + cmd); }
         let file = join(dir.clone(), "bezel.toml");
         if kind(file.clone()) != 1 { return fail("missing or unsafe bezel.toml"); }
         config = std::fs::read_to_string(file).unwrap_or("");
@@ -507,6 +535,34 @@ fn policy_is_positive_and_explicit() {
     assert_eq!(permits(16, 48), 0);
     assert_eq!(permits(48, 48), 1);
     assert_eq!(permits(1024, capability("ping")), 1);
+}
+
+#[test]
+fn mirror_denies_every_effect() {
+    assert_eq!(unsafe { bezel_clack_mirror_gate("ping") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("app.info") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("crypto.sha256") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("json.canonical") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("fs.read") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("fs.list") }, 1);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("fs.write") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("clipboard.write") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("clipboard.read") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("dialog") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("window") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("bezel.clipboard.write") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("bezel.dialog.saveFile") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("bezel.dialog.openFile") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("bezel.window.setTitle") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("native.save") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("native.stat") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("native.stats.reset") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("made.up") }, 0);
+    assert_eq!(unsafe { bezel_clack_mirror_gate("native.stats") }, 0);
+    assert_eq!(mirror_permits(0), 0);
+    assert_eq!(mirror_permits(capability("ping")), 1);
+    assert_eq!(mirror_permits(capability("fs:write")), 0);
+    assert_eq!(mirror_permits(capability("fs:read") | capability("fs:write")), 0);
 }
 
 #[test]
