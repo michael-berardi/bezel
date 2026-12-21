@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CLACK="${CLACK:-$HOME/.local/bin/clack}"
+export BEZEL_NO_UPDATE_CHECK=1 # tests/update.sh turns it on again, offline
 B="$PWD/build/bezel"
 hello=examples/hello_desktop
 notes=examples/notes_studio
@@ -23,7 +24,7 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.4.3'
+equal "$("$B" --version)" 'bezel 0.4.4'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -40,7 +41,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.4.3' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.4.4' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -198,8 +199,11 @@ for built in "$B" "$bin"; do
     strip "$tmp/stripped"
     size=$(wc -c <"$tmp/stripped" | tr -d ' ')
     echo "  stripped $(basename "$built"): $size bytes"
-    # 310 KiB. Before the mirror, v0.3.0 stripped to about 255 KiB on macOS arm64.
-    [[ $(uname -s) != Darwin || $size -le 317440 ]] || fail "stripped $(basename "$built") grew to $size bytes"
+    # Built apps: 310 KiB. Before the mirror, v0.3.0 stripped to about 255 KiB on
+    # macOS arm64. The bezel command also has the updater: 420 KiB.
+    limit=317440
+    [[ $built != "$B" ]] || limit=430080
+    [[ $(uname -s) != Darwin || $size -le $limit ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'
 # Build the plugin into the executable, then run without the source tree.
@@ -281,4 +285,5 @@ C
     ./linked build -o linked-bin app >/dev/null
 )
 echo 'PASS installed bezel builds from any directory, by name and through a symlink'
+./tests/update.sh
 echo '100% PASS'

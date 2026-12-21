@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.4.4 - 2026-12-21
+
+- **Bezel tells you when a new version is out.** After a command in a terminal,
+  at most once a day. `bezel update --skip` hides that version and
+  `bezel update --notify off` stops the notices.
+- **`bezel update` installs it** if you used `make install` on an Apple Silicon
+  Mac, and `--rollback` goes back. Automatic updates are available and off by
+  default. Other copies are told how to update. See
+  [docs/updates.md](docs/updates.md).
+- **Apps you build do not contain the updater.** It is only in the `bezel`
+  command.
+
 ## 0.4.3 - 2026-12-21
 
 - **Benchmarks re-run against stock Tauri 2.** The old comparison used a

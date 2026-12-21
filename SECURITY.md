@@ -9,7 +9,7 @@ Security tab of this repository. Do not open a public issue for a suspected
 vulnerability. Include the platform, the OS and web view versions, and the
 smallest page or command sequence that shows the problem.
 
-Supported: the latest 0.1.x release.
+Supported: the latest release.
 
 ## Security model of the platform layer
 

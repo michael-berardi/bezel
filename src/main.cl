@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Bezel 0.4 | native CLI, app policy and trusted IPC dispatcher.
+mod update;
 #[axiom] extern "C" fn bezel_quote(s: String) -> String;
 #[axiom] extern "C" fn bezel_bridge_register_asset(path: String, bytes: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_set_capabilities(mask: i64, dir: String, roots: String, metadata: String, native_commands: String);
@@ -23,7 +24,10 @@
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
 
+fn version() -> String { "0.4.4" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
+fn stage_dir() -> String { unsafe { bezel_stage() } }
+fn program_path() -> String { unsafe { bezel_self() } }
 fn kind(path: String) -> i64 { unsafe { bezel_file_kind(path) } }
 fn join(dir: String, name: String) -> String { std::path::join(dir, name) }
 
@@ -267,7 +271,7 @@ fn parse_config(source: String) -> App {
 }
 
 fn metadata(app: App) -> String {
-    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":\"0.4.3\",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":" + quote(version()) + ",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
 }
 
 // read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
@@ -304,7 +308,7 @@ fn walk(web: String, prefix: String) -> String {
 
 fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
 fn help() {
-    println!("Bezel 0.4.3 · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>");
+    println!("Bezel {} · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--release] [-o <out>] <dir>\n  bezel update [--check | --skip | --rollback | --auto on|off|status | --notify on|off|status]\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>", version());
 }
 
 // Ask the compiler that `bezel build` will use, so the report cannot go stale.
@@ -323,10 +327,10 @@ fn doctor(json: bool) {
     if os == "macos" { backend = "AppKit + WKWebView"; }
     if os == "windows" { backend = "Win32 + WebView2"; }
     if json {
-        let report = "{\"bezel\":\"0.4.3\",\"clack\":" + quote(clack_version()) + ",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
+        let report = "{\"bezel\":" + quote(version()) + ",\"clack\":" + quote(clack_version()) + ",\"capability_engine\":\"1\",\"os\":" + quote(os) + ",\"arch\":" + quote(std::env::arch()) + ",\"backend\":" + quote(backend) + "}";
         println!("{}", report);
     } else {
-        println!("Bezel 0.4.3 · {} / {}\n{}\nClack {} · capability engine v1", os, std::env::arch(), backend, clack_version());
+        println!("Bezel {} · {} / {}\n{}\nClack {} · capability engine v1", version(), os, std::env::arch(), backend, clack_version());
     }
 }
 
@@ -356,6 +360,9 @@ fn stage_sources(home: String, tmp: String) -> bool {
         let dst = join(tmp.clone(), file);
         if std::fs::create_dir_all(std::path::parent(dst.clone())).is_err() || std::fs::copy(src, dst).is_err() { return false; }
     }
+    // Built apps get no updater: only the bezel command checks for releases.
+    let none = "pub fn command(args: Vec<String>) -> i32 { 1 }\npub fn before() {}\npub fn after(quiet: bool, ok: bool) {}\n";
+    if std::fs::write(join(tmp.clone(), "src/update.cl"), none).is_err() { return false; }
     std::fs::copy(join(home, "platform/bezel_clack_bridge.c"), join(tmp, "platform/bridge_impl.h")).is_ok()
 }
 
@@ -470,6 +477,17 @@ fn run_options(app: App, args: Vec<String>, start: usize) -> i32 {
 
 fn main() -> i32 {
     let args = std::env::args();
+    update::before();
+    let code = cli(args.clone());
+    let mut quiet = args.len() < 2;
+    for arg in args {
+        if arg == "update" || arg == "mirror" || arg == "--mirror" || arg == "ipc-call" || arg == "--headless" || arg == "--json" { quiet = true; }
+    }
+    update::after(quiet, code == 0);
+    code
+}
+
+fn cli(args: Vec<String>) -> i32 {
     let mut config = unsafe { bezel_embedded_config() };
     let embedded = config != "";
     let mut cmd = "run";
@@ -479,7 +497,8 @@ fn main() -> i32 {
     if !embedded {
         if args.len() == 1 || args[1] == "--help" || args[1] == "-h" { help(); return 0; }
         cmd = args[1];
-        if cmd == "--version" || cmd == "-V" { println!("bezel 0.4.3"); return 0; }
+        if cmd == "--version" || cmd == "-V" { println!("bezel {}", version()); return 0; }
+        if cmd == "update" { return update::command(args); }
         if cmd == "doctor" {
             if args.len() > 3 || (args.len() == 3 && args[2] != "--json") { return fail("usage: bezel doctor [--json]"); }
             doctor(args.len() == 3);

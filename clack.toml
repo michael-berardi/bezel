@@ -1,6 +1,6 @@
 [package]
 name = "bezel"
-version = "0.4.3"
+version = "0.4.4"
 
 [build]
 c_sources = []

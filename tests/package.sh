@@ -4,6 +4,7 @@
 # can create, build and run an app with no checkout and no BEZEL_HOME.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+export BEZEL_NO_UPDATE_CHECK=1
 case "$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; *) echo "unsupported: $(uname -s)" >&2; exit 1 ;; esac
 case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
 tmp=$(mktemp -d /tmp/bezel-package.XXXXXX)
@@ -14,7 +15,7 @@ mkdir -p dist "$tmp/pack"
 CLACK_CACHE_DIR="$tmp/cache" "${CLACK:-clack}" build --release -o "$tmp/pack/bezel" .
 if LC_ALL=C grep -aFq -- "$HOME" "$tmp/pack/bezel"; then echo "FAIL: binary contains $HOME" >&2; exit 1; fi
 name="bezel-$("$tmp/pack/bezel" --version | awk '{print $2}')-$os-$arch"
-files=$(git ls-files clack.toml src platform runtime LICENSE NOTICE README.md)
+files=$(git ls-files clack.toml src platform runtime docs PRIVACY.md LICENSE NOTICE README.md)
 # Do not publish the builder's account name as the owner of every file.
 if tar --version | grep -q bsdtar; then owner="--uid 0 --gid 0 --uname root --gname root"; else owner="--owner=root:0 --group=root:0"; fi
 # shellcheck disable=SC2086

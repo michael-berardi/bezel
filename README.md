@@ -8,18 +8,18 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.1`) wit
 - **Small apps:** a `300.5 KiB` standalone binary, against `3.8 MiB` for Tauri 2 (13×).
 - **No build folder in your project:** Bezel writes `0 B` there and keeps one shared Clack cache for all projects (`448.4 KiB` after this build). Tauri 2 leaves `944.4 MiB` in `target/`.
 - **Zero-HTTP `bezel://app/` in-memory asset serving:** Static assets are embedded directly into the single standalone binary with SHA-256 content hashes — no localhost TCP port exposed.
-- **Fail-closed capability security:** Every capability (`ping`, `app:info`, `window:title`, `clipboard:read`, `clipboard:write`, `dialog`, `fs:list`, `fs:read`, `fs:write`, `crypto:sha256`, `json:canonical`) is denied by default unless explicitly listed under `[security]` in `bezel.toml`. Filesystem access enforces `realpath` + `O_NOFOLLOW` confinement, rejecting `..` traversal, symlinks, and hardlinks.
+- **Fail-closed capability security:** Every capability (`ping`, `app:info`, `window`, `clipboard:read`, `clipboard:write`, `dialog`, `fs:list`, `fs:read`, `fs:write`, `crypto:sha256`, `json:canonical`) is denied by default unless explicitly listed under `[security]` in `bezel.toml`. Filesystem access enforces `realpath` + `O_NOFOLLOW` confinement, rejecting `..` traversal, symlinks, and hardlinks.
 - **Agent-first desktop control surface:** Built-in `--headless`, `--eval <js>`, `--screenshot <png>`, `bezel ipc-call`, and `bezel inspect --json` let AI coding agents drive and visually verify desktop apps deterministically (`278 ms` cold WKWebView + round-trip JS↔Clack IPC).
 
 - **Built-in `bezel mirror` (new in 0.4.0):** a hidden, non-persistent twin of any Bezel app where every side effect is denied. Hot-swap CSS and JS, evaluate JS, inspect the DOM and take screenshots at any viewport size without touching the real app's state. No extra binary and no socket; a normal launch does no mirror work. See [Mirror](#mirror-a-disposable-effect-denied-twin).
 
-> **Current release:** Bezel 0.4.3 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Current release:** Bezel 0.4.4 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-21 with [`bench/run_bench.sh --tauri`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-21 with [`bench/run_bench.sh --tauri`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). Bezel 0.4.4 adds an updater to the `bezel` command only: it is not in the apps you build. Timings are medians, with the range in brackets. Speedups are rounded down.
 
 | Metric | **Bezel 0.4.3 (Clack 0.5.1)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
@@ -64,7 +64,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.4.3-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.4.4-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -149,12 +149,20 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ---
 
-## Platform Status & Honest Scope (v0.4.3)
+## Platform Status & Honest Scope (v0.4.4)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.
 - **Mirror:** Built and tested end-to-end on macOS ARM64 (`tests/run_tests.sh`). On Linux and Windows it reuses the headless path and shared code in `platform/bezel_platform.h`; neither has been compiled or run yet. On Windows a mirror keeps its WebView2 profile in a separate `-headless` folder: it never touches the app's own profile, but it is reused by the next mirror run instead of being discarded.
 - **CSP note:** The default CSP blocks remote network loads and `eval`, while permitting `'unsafe-inline'` for single-file HTML apps; apps can tighten it via `bezel_set_csp`.
+
+## Updates
+
+In a terminal, `bezel` checks for a new release at most once a day and tells you after your command. If you used `make install` on an Apple Silicon Mac, `bezel update` installs it, and `bezel update --auto on` does that for you from then on. Other copies are told how to update. See [`docs/updates.md`](docs/updates.md).
+
+## Privacy
+
+Bezel has no telemetry, analytics or crash reporting, and adds no network connection to the apps you build. On its own, the `bezel` command makes at most one anonymous request a day to GitHub to look for a new release; `bezel update --notify off` stops it. See [`PRIVACY.md`](PRIVACY.md).
 
 ## License
 

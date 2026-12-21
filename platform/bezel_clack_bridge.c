@@ -8,9 +8,12 @@
 #endif
 #include "clack_rt.h"
 #include "bezel_platform.h"
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -19,7 +22,9 @@
 #endif
 #include <dirent.h>
 #include <fcntl.h>
-#include <sys/stat.h>
+#include <sys/file.h>
+#include <sys/resource.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -481,6 +486,108 @@ ClackString bezel_stage(void) {
     char dir[] = "/tmp/bezel.XXXXXX";
     return mkdtemp(dir) ? str(dir) : clack_str_new();
 #endif
+}
+
+/* The rest of this block serves `bezel update` in src/update.cl; built apps
+ * have none of it. Windows has no terminal notice and no background check. */
+int64_t bezel_tty(int64_t fd) {
+#ifdef _WIN32
+    (void)fd;
+    return 0;
+#else
+    return isatty((int)fd) != 0;
+#endif
+}
+/* Start a low-priority helper that outlives this command and its terminal. */
+int64_t bezel_detach(ClackString program, ClackString a, ClackString b) {
+#ifdef _WIN32
+    (void)program; (void)a; (void)b;
+    return -1;
+#else
+    pid_t pid = fork();
+    if (pid < 0) return -1;
+    if (pid) {
+        int status;
+        return waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status) ? 0 : -1;
+    }
+    if (setsid() < 0) _exit(1);
+    pid = fork();
+    if (pid) _exit(pid < 0);
+    int null = open("/dev/null", O_RDWR);
+    if (null < 0 || dup2(null, 0) < 0 || dup2(null, 1) < 0 || dup2(null, 2) < 0 || chdir("/")) _exit(1);
+    for (int fd = 3; fd < 256; ++fd) close(fd);
+    setpriority(PRIO_PROCESS, 0, 10);
+    execl(program.data, "bezel", a.data, b.data, (char *)NULL);
+    _exit(127);
+#endif
+}
+/* Lock a folder until bezel_unlock or the end of this process; two at most.
+ * Tries are a tenth of a second apart. */
+static int locks[2] = {-1, -1};
+int64_t bezel_lock(ClackString dir, int64_t tries) {
+#ifdef _WIN32
+    (void)dir; (void)tries;
+    return 0;
+#else
+    int *fd = locks[0] < 0 ? &locks[0] : &locks[1];
+    if (!clean(dir) || *fd >= 0) return -1;
+    *fd = open(dir.data, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    while (*fd >= 0 && flock(*fd, LOCK_EX | LOCK_NB)) {
+        struct timespec pause = {0, 100000000};
+        if (--tries < 1) { close(*fd); *fd = -1; }
+        else nanosleep(&pause, NULL);
+    }
+    return *fd < 0 ? -1 : 0;
+#endif
+}
+int64_t bezel_unlock(void) {
+#ifndef _WIN32
+    for (int i = 1; i >= 0; --i) {
+        if (locks[i] >= 0) close(locks[i]);
+        locks[i] = -1;
+    }
+#endif
+    return 0;
+}
+/* Two paths trade places in one step, or nothing changes. */
+int64_t bezel_exchange(ClackString a, ClackString b) {
+#ifdef __APPLE__
+    return clean(a) && clean(b) ? renamex_np(a.data, b.data, RENAME_SWAP) : -1;
+#else
+    (void)a; (void)b;
+    return -1;
+#endif
+}
+/* A new folder that only its owner can open. */
+int64_t bezel_private_dir(ClackString path) {
+#ifdef _WIN32
+    (void)path;
+    return -1;
+#else
+    return clean(path) ? mkdir(path.data, 0700) : -1;
+#endif
+}
+/* 1 only if nothing is there; 0 also when we are not allowed to look. */
+int64_t bezel_missing(ClackString path) {
+    struct stat st;
+    return clean(path) && stat(path.data, &st) && errno == ENOENT;
+}
+/* Seconds since the file changed, or -1. */
+int64_t bezel_age(ClackString path) {
+    struct stat st;
+    return clean(path) && !stat(path.data, &st) ? (int64_t)(time(NULL) - st.st_mtime) : -1;
+}
+/* At most `limit` bytes without C0, DEL and UTF-8 C1 control codes. Line
+ * breaks stay, and a character is never cut in half. */
+ClackString bezel_plain(ClackString s, int64_t limit) {
+    ClackString out = clack_str_new();
+    for (size_t i = 0; i < s.len; ++i) {
+        unsigned char c = (unsigned char)s.data[i];
+        if ((int64_t)out.len >= limit || ((c & 0xC0) != 0x80 && (int64_t)out.len + 4 > limit)) break;
+        if (c == 0xC2 && i + 1 < s.len && ((unsigned char)s.data[i + 1] & 0xE0) == 0x80) { ++i; continue; }
+        if ((c >= 32 && c != 127) || c == '\n') clack_str_push_char(&out, (char)c);
+    }
+    return out;
 }
 
 /* Generate numeric literals only: no app-controlled strings enter C syntax. */
