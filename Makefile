@@ -1,4 +1,4 @@
-.PHONY: all test install clean
+.PHONY: all test install dist clean
 
 PREFIX ?= /usr/local
 CLACK ?= clack
@@ -21,5 +21,9 @@ install: all
 	cp platform/linux/bezel_linux.c $(PREFIX)/share/bezel/platform/linux/
 	cp platform/windows/bezel_win.c $(PREFIX)/share/bezel/platform/windows/
 
+# Release archive: the binary plus the platform sources `bezel build` needs.
+dist:
+	./tests/package.sh
+
 clean:
-	rm -rf build .clack-out bench/tmp
+	rm -rf build dist .clack-out bench/tmp

@@ -1,76 +1,162 @@
 {
   "meta": {
-    "date": "2026-12-20T03:57:00Z",
+    "date": "2026-12-21T21:47:20Z",
     "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
     "machine": "arm64",
     "cpu_count": 18,
-    "clack": "clack 0.2.0",
-    "bezel": "bezel 0.1.0"
+    "bezel": "0.4.3",
+    "clack": "0.5.1",
+    "load_average": [
+      12.9,
+      28.1,
+      19.6,
+      15.3,
+      13.8,
+      16.4,
+      17.6,
+      13.1,
+      11.5
+    ],
+    "tauri": "2.13.1",
+    "tauri_cli": "2.13.1",
+    "create_tauri_app": "4.7.5",
+    "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
+    "lockfile_packages": 418
   },
-  "bezel_shell": {
-    "cold_release_build": {
+  "bezel": {
+    "first_release_build": {
       "n": 3,
-      "median_ms": 1409.16,
-      "min_ms": 1352.78,
-      "max_ms": 1422.46,
+      "median_ms": 1955.3,
+      "min_ms": 1861.0,
+      "max_ms": 2314.4,
       "samples_ms": [
-        1422.46,
-        1409.16,
-        1352.78
+        2314.4,
+        1955.3,
+        1861.0
       ]
     },
-    "stripped_binary_bytes": 248104
+    "edit_release_rebuild": {
+      "n": 5,
+      "median_ms": 1567.1,
+      "min_ms": 1281.4,
+      "max_ms": 1822.9,
+      "samples_ms": [
+        1822.9,
+        1684.7,
+        1519.4,
+        1281.4,
+        1567.1
+      ]
+    },
+    "binary_bytes": 307672,
+    "launch_to_window": {
+      "n": 5,
+      "median_ms": 312.7,
+      "min_ms": 269.0,
+      "max_ms": 366.4,
+      "samples_ms": [
+        318.3,
+        366.4,
+        305.1,
+        312.7,
+        269.0
+      ]
+    },
+    "memory_footprint": {
+      "n": 5,
+      "median_bytes": 78138800,
+      "samples_bytes": [
+        78138800,
+        78597792,
+        78122608,
+        78663304,
+        71323224
+      ],
+      "samples_processes": [
+        5,
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    "disk": {
+      "written_in_project_bytes": 0,
+      "shared_cache_bytes": 459173
+    },
+    "headless_ipc_roundtrip": {
+      "n": 5,
+      "median_ms": 278.1,
+      "min_ms": 259.4,
+      "max_ms": 599.6,
+      "samples_ms": [
+        599.6,
+        259.4,
+        278.1,
+        291.5,
+        268.7
+      ]
+    }
   },
-  "bezel_hello_desktop": {
-    "standalone_release_build": {
-      "n": 5,
-      "median_ms": 1000.58,
-      "min_ms": 963.18,
-      "max_ms": 1244.48,
+  "tauri": {
+    "first_release_build": {
+      "n": 3,
+      "median_ms": 71620.8,
+      "min_ms": 70162.6,
+      "max_ms": 77802.1,
       "samples_ms": [
-        1244.48,
-        1018.47,
-        1000.58,
-        963.18,
-        995.89
+        77802.1,
+        71620.8,
+        70162.6
       ]
     },
-    "web_edit_release_rebuild": {
+    "edit_release_rebuild": {
       "n": 5,
-      "median_ms": 966.77,
-      "min_ms": 962.88,
-      "max_ms": 1009.24,
+      "median_ms": 53333.6,
+      "min_ms": 49559.5,
+      "max_ms": 56737.8,
       "samples_ms": [
-        966.77,
-        964.09,
-        987.22,
-        962.88,
-        1009.24
+        56284.7,
+        56737.8,
+        51100.6,
+        49559.5,
+        53333.6
       ]
     },
-    "project_disk_bytes": 4089,
-    "stripped_standalone_binary_bytes": 264576,
-    "headless_wkwebview_ipc_roundtrip": {
+    "binary_bytes": 3993232,
+    "launch_to_window": {
       "n": 5,
-      "median_ms": 230.0,
-      "min_ms": 211.87,
-      "max_ms": 514.9,
+      "median_ms": 197.0,
+      "min_ms": 160.6,
+      "max_ms": 463.1,
       "samples_ms": [
-        514.9,
-        230.0,
-        230.75,
-        218.77,
-        211.87
+        463.1,
+        197.3,
+        197.0,
+        195.4,
+        160.6
       ]
     },
-    "headless_wkwebview_peak_rss_bytes": 78954496
-  },
-  "tauri2_baseline": {
-    "app": "Tauri 2 minimal desktop app (tally, default --release)",
-    "cold_release_build_ms": 30016.05,
-    "edit_release_rebuild_ms": 6864.36,
-    "target_dir_bytes": 908877690,
-    "release_binary_bytes": 9891760,
-    "stripped_binary_bytes": 6699776
+    "memory_footprint": {
+      "n": 5,
+      "median_bytes": 78728864,
+      "samples_bytes": [
+        78728864,
+        78843528,
+        79089288,
+        75927200,
+        76041888
+      ],
+      "samples_processes": [
+        5,
+        5,
+        5,
+        5,
+        5
+      ]
+    },
+    "disk": {
+      "target_dir_bytes": 990222746
+    }
   }
 }

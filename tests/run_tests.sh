@@ -23,7 +23,7 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.4.2'
+equal "$("$B" --version)" 'bezel 0.4.3'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -34,12 +34,13 @@ mkdir "$new/web/nested"
 printf '\000\377\001\200\040' >"$new/web/nested/image.bin"
 "$B" inspect "$new" --json >"$tmp/new.json"
 python3 - "$tmp" "$hello" "$new" <<'PY'
-import hashlib, json, pathlib, platform, sys
+import hashlib, json, os, pathlib, platform, subprocess, sys
 tmp, hello, new = map(pathlib.Path, sys.argv[1:])
 d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
-assert d['bezel'] == '0.4.2' and d['clack'] == '0.4.2' and d['arch'] and d['capability_engine']
+clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
+assert d['bezel'] == '0.4.3' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -47,6 +48,7 @@ for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     expected = {str(p.relative_to(root)):hashlib.sha256(p.read_bytes()).hexdigest() for p in root.rglob('*') if p.is_file()}
     assert {a['path']:a['sha256'] for a in data['assets']} == expected
 PY
+CLACK=/nonexistent/clack "$B" doctor --json | grep -q '"clack":"not found"' || fail 'doctor must report a missing compiler'
 echo 'PASS native CLI, doctor, scaffold, recursive binary manifest'
 
 payload='{"n":21}'
@@ -196,7 +198,7 @@ for built in "$B" "$bin"; do
     strip "$tmp/stripped"
     size=$(wc -c <"$tmp/stripped" | tr -d ' ')
     echo "  stripped $(basename "$built"): $size bytes"
-    # 310 KiB. Before the mirror, v0.4.2 stripped to about 255 KiB on macOS arm64.
+    # 310 KiB. Before the mirror, v0.3.0 stripped to about 255 KiB on macOS arm64.
     [[ $(uname -s) != Darwin || $size -le 317440 ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'
@@ -265,4 +267,18 @@ C
     test "$("$plugin_tmp/standalone" --mirror --allow-mirror-read native:ad --eval "await window.bezel.invoke('native.ad').catch(e => e.message)" 2>/dev/null)" = '"capability denied: native:ad"'
     echo 'PASS standalone native plugin, exact sum, events, command policy, mirror gate and shutdown'
 )
+# Installed and found on PATH, `bezel build` must find its own platform sources.
+(
+    make install CLACK="$CLACK" PREFIX="$tmp/prefix" >/dev/null
+    unset BEZEL_HOME
+    mkdir "$tmp/elsewhere"
+    cd "$tmp/elsewhere"
+    export PATH="$tmp/prefix/bin:$PATH"
+    bezel new app >/dev/null
+    bezel build -o app-bin app >/dev/null
+    [[ $(./app-bin --headless --eval "await window.bezel.invoke('ping', {n: 21})") == "$expected" ]] || fail 'installed build'
+    ln -s "$tmp/prefix/bin/bezel" "$tmp/elsewhere/linked"
+    ./linked build -o linked-bin app >/dev/null
+)
+echo 'PASS installed bezel builds from any directory, by name and through a symlink'
 echo '100% PASS'

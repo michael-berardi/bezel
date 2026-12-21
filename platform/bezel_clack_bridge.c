@@ -14,6 +14,9 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#ifdef __APPLE__
+#include <mach-o/dyld.h>
+#endif
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -442,11 +445,32 @@ ClackString bezel_embedded_config(void) { return clack_str_from_len((const char 
 ClackString bezel_embedded_manifest(void) { return clack_str_from_len((const char *)manifest_bytes, sizeof manifest_bytes - 1); }
 int64_t bezel_load_embedded(void) { return register_bundle(); }
 ClackString bezel_stage(void) { return clack_str_new(); }
+ClackString bezel_self(void) { return clack_str_new(); }
 int64_t bezel_write_bundle(ClackString dst, ClackString config, ClackString manifest) { return -1; }
 #else
 ClackString bezel_embedded_config(void) { return clack_str_new(); }
 ClackString bezel_embedded_manifest(void) { return clack_str_new(); }
 int64_t bezel_load_embedded(void) { return -1; }
+/* Real path of this program. argv[0] is just "bezel" when found on PATH. */
+ClackString bezel_self(void) {
+#ifdef _WIN32
+    char path[MAX_PATH];
+    DWORD n = GetModuleFileNameA(NULL, path, MAX_PATH);
+    return n && n < MAX_PATH ? str(path) : clack_str_new();
+#else
+#ifdef __APPLE__
+    char link[4096];
+    uint32_t size = sizeof link;
+    if (_NSGetExecutablePath(link, &size)) return clack_str_new();
+#else
+    const char *link = "/proc/self/exe";
+#endif
+    char *path = realpath(link, NULL);
+    ClackString out = path ? str(path) : clack_str_new();
+    free(path);
+    return out;
+#endif
+}
 ClackString bezel_stage(void) {
 #ifdef _WIN32
     char base[MAX_PATH], name[MAX_PATH];
