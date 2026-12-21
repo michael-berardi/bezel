@@ -2,7 +2,7 @@
 
 **The native, capability-scoped desktop UI shell for Clack — 21×–30× faster to build, 25× smaller, and 866 MiB cleaner than Tauri 2, with zero bundled Chromium.**
 
-Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.4.1`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in ~1 second as a single tiny native binary.
+Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.4.2`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in ~1 second as a single tiny native binary.
 
 - **21.3×–30.0× faster release builds than Tauri 2:** `1.41 s` cold `--no-cache` shell build (*n=3*) / `1.00 s` standalone app build with cached Clack runtime (*n=5*) vs `30.02 s` Tauri 2 cold build (*n=1*); `0.97 s` web-edit rebuild vs `6.86 s` Tauri 2 edit rebuild (**7.1× faster**).
 - **25.3× smaller stripped native binaries than Tauri 2:** `258.4 KiB` standalone Bezel app vs `6.39 MiB` stripped (`9.43 MiB` unstripped, **37.4× smaller**) Tauri 2 app.
@@ -13,7 +13,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.4.1`) wit
 
 - **Built-in `bezel mirror` (new in 0.4.0):** a hidden, non-persistent twin of any Bezel app where every side effect is denied. Hot-swap CSS and JS, evaluate JS, inspect the DOM and take screenshots at any viewport size without touching the real app's state. No extra binary and no socket; a normal launch does no mirror work. See [Mirror](#mirror-a-disposable-effect-denied-twin).
 
-> **Current release:** Bezel 0.4.1 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.4.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Current release:** Bezel 0.4.2 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.4.2](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
@@ -21,7 +21,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.4.1`) wit
 
 Measured locally on `macOS 27.0.1 arm64` (18 cores) using [`bench/run_bench.sh`](bench/run_bench.sh) (`bench/results/apple-silicon-arm64.json`). Tauri 2 was measured (*n=1*) on the same machine via `cargo build --release` on a minimal Tauri 2 desktop app (`--tauri-dir`). All sizes use binary KiB (`1,024 B`) and MiB (`1,048,576 B`).
 
-| Metric | **Bezel 0.3.0 (Clack 0.4.1)** | **Tauri 2 (default `--release`)** | **Bezel Win** |
+| Metric | **Bezel 0.3.0 (Clack 0.4.2)** | **Tauri 2 (default `--release`)** | **Bezel Win** |
 |---|---:|---:|---|
 | Cold `--no-cache` shell release build | **1.41 s** *(1,409.2 ms, n=3)* | 30.02 s *(30,016.1 ms, n=1)* | **21.3× faster** |
 | Standalone app release build (cached Clack runtime) | **1.00 s** *(1,000.6 ms, n=5)* | 30.02 s *(30,016.1 ms, n=1)* | **30.0× faster** |
@@ -46,7 +46,7 @@ The table was measured on Bezel 0.3.0 and has not been re-run for 0.4.0. The mir
 
 ## Quick Start
 
-Requires [Clack 0.4.1+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.4.2+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -71,7 +71,7 @@ bezel build --release -o myapp_bin myapp          # Single ~258 KiB standalone n
 
 ### Mirror: a disposable, effect-denied twin
 
-`bezel mirror <dir>` runs an app the way `--headless` does (no visible window, no focus change, a WebView data store that is never written to disk) and adds a gate that denies every command able to change something. Any app built with Bezel 0.4.1 has the same mode behind `--mirror`.
+`bezel mirror <dir>` runs an app the way `--headless` does (no visible window, no focus change, a WebView data store that is never written to disk) and adds a gate that denies every command able to change something. Any app built with Bezel 0.4.2 has the same mode behind `--mirror`.
 
 ```bash
 bezel mirror myapp \
@@ -138,7 +138,7 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ---
 
-## Platform Status & Honest Scope (v0.4.1)
+## Platform Status & Honest Scope (v0.4.2)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.
