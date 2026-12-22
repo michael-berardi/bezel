@@ -13,7 +13,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.2`) wit
 
 - **Built-in `bezel mirror` (new in 0.4.0):** a hidden, non-persistent twin of any Bezel app where every side effect is denied. Hot-swap CSS and JS, evaluate JS, inspect the DOM and take screenshots at any viewport size without touching the real app's state. No extra binary and no socket; a normal launch does no mirror work. See [Mirror](#mirror-a-disposable-effect-denied-twin).
 
-> **Current release:** Bezel 0.4.5 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Current release:** Bezel 0.4.5 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.2+](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
