@@ -2,7 +2,7 @@
 
 **The native, capability-scoped desktop UI shell for Clack. Against the stock Tauri 2 starter on the same Mac: first build 36× faster, rebuild 34× faster, app 13× smaller, and no `target/` folder.**
 
-Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.1`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in about 1.6–2 seconds as a single tiny native binary.
+Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.2`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in about 1.6–2 seconds as a single tiny native binary.
 
 - **Fast release builds:** `1.96 s` for a first build with an empty cache, against `71.6 s` for Tauri 2 (36×). `1.57 s` to rebuild after editing the page, against `53.3 s` (34×).
 - **Small apps:** a `300.5 KiB` standalone binary, against `3.8 MiB` for Tauri 2 (13×).
@@ -13,13 +13,13 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.1`) wit
 
 - **Built-in `bezel mirror` (new in 0.4.0):** a hidden, non-persistent twin of any Bezel app where every side effect is denied. Hot-swap CSS and JS, evaluate JS, inspect the DOM and take screenshots at any viewport size without touching the real app's state. No extra binary and no socket; a normal launch does no mirror work. See [Mirror](#mirror-a-disposable-effect-denied-twin).
 
-> **Current release:** Bezel 0.4.4 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Current release:** Bezel 0.4.5 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.1](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-21 with [`bench/run_bench.sh --tauri`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). Bezel 0.4.4 adds an updater to the `bezel` command only: it is not in the apps you build. Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-21 with [`bench/run_bench.sh --tauri`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). Bezel 0.4.5 adds an updater to the `bezel` command only: it is not in the apps you build. Timings are medians, with the range in brackets. Speedups are rounded down.
 
 | Metric | **Bezel 0.4.3 (Clack 0.5.1)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
@@ -55,7 +55,7 @@ How it was measured:
 
 ## Quick Start
 
-Requires [Clack 0.5.1+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.5.2+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -64,7 +64,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.4.4-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.4.5-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -149,7 +149,7 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ---
 
-## Platform Status & Honest Scope (v0.4.4)
+## Platform Status & Honest Scope (v0.4.5)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.

@@ -555,11 +555,11 @@ pub fn after(quiet: bool, ok: bool) {
 fn only_newer_stable_versions_count() {
     assert!(newer("0.4.10", "0.4.9"));
     assert!(newer("1.0.0", "0.99.99"));
-    assert!(!newer("0.4.4", "0.4.4"));
-    assert!(!newer("0.4.3", "0.4.4"));
-    assert!(!newer("0.5.0-beta.1", "0.4.4"));
-    assert!(!newer("0.5", "0.4.4"));
-    assert!(!newer("0.05.0", "0.4.4"));
-    assert!(!newer("", "0.4.4"));
-    assert!(!newer("latest", "0.4.4"));
+    assert!(!newer("0.4.5", "0.4.5"));
+    assert!(!newer("0.4.3", "0.4.5"));
+    assert!(!newer("0.5.0-beta.1", "0.4.5"));
+    assert!(!newer("0.5", "0.4.5"));
+    assert!(!newer("0.05.0", "0.4.5"));
+    assert!(!newer("", "0.4.5"));
+    assert!(!newer("latest", "0.4.5"));
 }

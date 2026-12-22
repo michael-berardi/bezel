@@ -24,7 +24,7 @@ mod update;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
 
-fn version() -> String { "0.4.4" }
+fn version() -> String { "0.4.5" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }

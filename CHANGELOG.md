@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.5 - 2026-12-22
+
+- Rebuilt on Clack 0.5.2, which apps you build now need too.
+
 ## 0.4.4 - 2026-12-21
 
 - **Bezel tells you when a new version is out.** After a command in a terminal,
