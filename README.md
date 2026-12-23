@@ -19,7 +19,7 @@ Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.3`) wit
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-22 with [`bench/run_bench.sh --tauri --no-windows`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). The two rows marked ¹ need a visible window and are from 2026-12-21, with Bezel 0.4.3 on Clack 0.5.1. Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-22 with [`bench/run_bench.sh --tauri --no-windows`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). The two rows marked ¹ need a visible window and were not measured again: they are from the run of 2026-12-21, on the earlier versions named in that file. Timings are medians, with the range in brackets. Speedups are rounded down.
 
 | Metric | **Bezel 0.4.6 (Clack 0.5.3)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
