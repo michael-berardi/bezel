@@ -4,7 +4,7 @@ The details behind the [README](../README.md). New versions are covered in [Upda
 
 ## Quick Start
 
-Requires [Clack 0.6.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.6.2+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -13,7 +13,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.4.8-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.4.9-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -115,7 +115,7 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-23 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
 
-| Metric | **Bezel 0.4.8 (Clack 0.6.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
+| Metric <!-- audit: older Clack --> | **Bezel 0.4.8 (Clack 0.6.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
 | First release build, empty cache | **2.01 s** *(1.90–2.20 s, n=3)* | 82.9 s *(79.97–95.63 s, n=3)* | **41× faster** |
 | Release rebuild after a page edit | **1.83 s** *(1.36–2.00 s, n=5)* | 45.8 s *(45.13–49.35 s, n=5)* | **25× faster** |
@@ -149,7 +149,7 @@ How it was measured:
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
 
-## Platform Status & Honest Scope (v0.4.8)
+## Platform Status & Honest Scope (v0.4.9)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.

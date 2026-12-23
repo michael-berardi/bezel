@@ -24,7 +24,7 @@ Measured on one Apple silicon Mac on December 23, 2026. Bezel opens the window f
 
 ## Install
 
-You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.6.0 or newer, with `~/.local/bin` on your PATH.
+You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.6.2 or newer, with `~/.local/bin` on your PATH.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git

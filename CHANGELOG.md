@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.9 - 2026-12-23
+
+- Rebuilt on Clack 0.6.2, which apps you build now need too. Decimal numbers in them are rounded after each step again,
+  as in Rust. With Clack 0.6.0 and 0.6.1, `0.1 * 10.0 - 1.0` was not zero.
+
 ## 0.4.8 - 2026-12-23
 
 - Rebuilt on Clack 0.6.0, which apps you build now need too.
