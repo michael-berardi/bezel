@@ -1,35 +1,35 @@
 # Bezel
 
-**The native, capability-scoped desktop UI shell for Clack. Against the stock Tauri 2 starter on the same Mac: first build 36× faster, rebuild 34× faster, app 13× smaller, and no `target/` folder.**
+**The native, capability-scoped desktop UI shell for Clack. Against the stock Tauri 2 starter on the same Mac: first build 32× faster, rebuild 23× faster, app 13× smaller, and no `target/` folder.**
 
-Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.2`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in about 1.6–2 seconds as a single tiny native binary.
+Bezel pairs [**Clack**](https://github.com/michael-berardi/clack) (`v0.5.3`) with thin native OS WebView bridges (**AppKit + WKWebView** on macOS, **GTK3 + WebKit2GTK** on Linux, **Win32 + WebView2** on Windows) so desktop apps build in about 1.6–2 seconds as a single tiny native binary.
 
-- **Fast release builds:** `1.96 s` for a first build with an empty cache, against `71.6 s` for Tauri 2 (36×). `1.57 s` to rebuild after editing the page, against `53.3 s` (34×).
+- **Fast release builds:** `3.39 s` for a first build with an empty cache, against `109.1 s` for Tauri 2 (32×). `2.10 s` to rebuild after editing the page, against `49.5 s` (23×).
 - **Small apps:** a `300.5 KiB` standalone binary, against `3.8 MiB` for Tauri 2 (13×).
-- **No build folder in your project:** Bezel writes `0 B` there and keeps one shared Clack cache for all projects (`448.4 KiB` after this build). Tauri 2 leaves `944.4 MiB` in `target/`.
+- **No build folder in your project:** Bezel writes `0 B` there and keeps one shared Clack cache for all projects (`451.5 KiB` after this build). Tauri 2 leaves `945.6 MiB` in `target/`.
 - **Zero-HTTP `bezel://app/` in-memory asset serving:** Static assets are embedded directly into the single standalone binary with SHA-256 content hashes — no localhost TCP port exposed.
 - **Fail-closed capability security:** Every capability (`ping`, `app:info`, `window`, `clipboard:read`, `clipboard:write`, `dialog`, `fs:list`, `fs:read`, `fs:write`, `crypto:sha256`, `json:canonical`) is denied by default unless explicitly listed under `[security]` in `bezel.toml`. Filesystem access enforces `realpath` + `O_NOFOLLOW` confinement, rejecting `..` traversal, symlinks, and hardlinks.
 - **Agent-first desktop control surface:** Built-in `--headless`, `--eval <js>`, `--screenshot <png>`, `bezel ipc-call`, and `bezel inspect --json` let AI coding agents drive and visually verify desktop apps deterministically (`278 ms` cold WKWebView + round-trip JS↔Clack IPC).
 
 - **Built-in `bezel mirror` (new in 0.4.0):** a hidden, non-persistent twin of any Bezel app where every side effect is denied. Hot-swap CSS and JS, evaluate JS, inspect the DOM and take screenshots at any viewport size without touching the real app's state. No extra binary and no socket; a normal launch does no mirror work. See [Mirror](#mirror-a-disposable-effect-denied-twin).
 
-> **Current release:** Bezel 0.4.5 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.2+](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
+> **Current release:** Bezel 0.4.6 · **Product page:** [paretocybernetics.com/projects/bezel/](https://paretocybernetics.com/projects/bezel/) · **Language:** [Clack 0.5.3+](https://paretocybernetics.com/projects/clack/) · **License:** Apache-2.0
 
 ---
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-21 with [`bench/run_bench.sh --tauri`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). Bezel 0.4.5 adds an updater to the `bezel` command only: it is not in the apps you build. Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-22 with [`bench/run_bench.sh --tauri --no-windows`](bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](bench/results/apple-silicon-arm64.json). The two rows marked ¹ need a visible window and are from 2026-12-21, with Bezel 0.4.3 on Clack 0.5.1. Timings are medians, with the range in brackets. Speedups are rounded down.
 
-| Metric | **Bezel 0.4.3 (Clack 0.5.1)** | **Tauri 2.13.1 (stock starter)** | **Result** |
+| Metric | **Bezel 0.4.6 (Clack 0.5.3)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
-| First release build, empty cache | **1.96 s** *(1.86–2.31 s, n=3)* | 71.6 s *(70.16–77.80 s, n=3)* | **36× faster** |
-| Release rebuild after a page edit | **1.57 s** *(1.28–1.82 s, n=5)* | 53.3 s *(49.56–56.74 s, n=5)* | **34× faster** |
+| First release build, empty cache | **3.39 s** *(2.98–5.51 s, n=3)* | 109.1 s *(87.90–132.76 s, n=3)* | **32× faster** |
+| Release rebuild after a page edit | **2.10 s** *(1.85–2.57 s, n=5)* | 49.5 s *(47.62–52.69 s, n=5)* | **23× faster** |
 | Standalone binary, as built | **300.5 KiB** | 3.8 MiB | **13× smaller** |
-| Build files in the project after the first build | **0 B** *(plus 448.4 KiB in one cache shared by all projects)* | 944.4 MiB | **No `target/`** |
-| Launch to window on screen | 313 ms *(n=5)* | 197 ms *(n=5)* | **Tauri's window appears sooner**; Bezel waits for the page |
-| Memory with the window open | 74.5 MiB *(n=5)* | 75.1 MiB *(n=5)* | About the same |
-| Cold headless WebView + JS↔IPC round trip | 278 ms *(n=5)* | Not built in | |
+| Build files in the project after the first build | **0 B** *(plus 451.5 KiB in one cache shared by all projects)* | 945.6 MiB | **No `target/`** |
+| Launch to window on screen ¹ | 313 ms *(n=5)* | 197 ms *(n=5)* | **Tauri's window appears sooner**; Bezel waits for the page |
+| Memory with the window open ¹ | 74.5 MiB *(n=5)* | 75.1 MiB *(n=5)* | About the same |
+| Cold headless WebView + JS↔IPC round trip | 236 ms *(n=5)* | Not built in | |
 
 How it was measured:
 
@@ -39,14 +39,14 @@ How it was measured:
 - The disk row counts Tauri's `target/`, which includes the finished binary. Bezel's binary was written next to the project with `-o`. Downloaded crates and npm packages are not counted for either side.
 - Launch time is not like for like: Bezel normally shows its window when the page has finished loading (after one second at the latest). The probe records when a window is first on screen, not when the page is ready.
 - Memory is the macOS footprint of the app plus its WebKit helper processes, three seconds after the window appears. A sample that misses a process is rejected.
-- The Mac was in normal use (load average 11.5–28.1). Runs alternated between the two to reduce the effect of changes in background load.
+- The Mac was in normal use (load average 8.1–17.2). Runs alternated between the two to reduce the effect of changes in background load.
 
 ### Architectural Comparison: Bezel vs. Tauri 2, Electron & egui
 
 | Dimension | **Bezel (Clack)** | **Tauri 2 (Rust)** | **Electron (Chromium+Node)** | **egui / eframe (Rust)** |
 |---|---|---|---|---|
 | WebView / Renderer | Native OS (`WKWebView` / `WebKit2GTK` / `WebView2`) | Native OS | Bundled Chromium + Node.js | Immediate-mode OpenGL |
-| Backend toolchain | Clack (`1.6–2.0 s` release builds, shared CAS) | Rust/Cargo (418 packages in the starter's lock file, per-project `target/`) | Node.js / npm | Rust/Cargo (`target/`) |
+| Backend toolchain | Clack (`2.1–3.4 s` release builds, shared CAS) | Rust/Cargo (418 packages in the starter's lock file, per-project `target/`) | Node.js / npm | Rust/Cargo (`target/`) |
 | Asset transport | Zero-HTTP `bezel://app/` in-memory | Custom protocol | `file://` or local server | Native draw calls |
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
@@ -55,7 +55,7 @@ How it was measured:
 
 ## Quick Start
 
-Requires [Clack 0.5.2+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.5.3+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -64,7 +64,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.4.5-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.4.6-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -149,7 +149,7 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ---
 
-## Platform Status & Honest Scope (v0.4.5)
+## Platform Status & Honest Scope (v0.4.6)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.

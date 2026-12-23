@@ -1,54 +1,77 @@
 {
   "meta": {
-    "date": "2026-12-21T21:47:20Z",
+    "date": "2026-12-23T00:31:39Z",
     "os": "macOS-27.0.1-arm64-arm-64bit-Mach-O",
     "machine": "arm64",
     "cpu_count": 18,
-    "bezel": "0.4.3",
-    "clack": "0.5.1",
+    "bezel": "0.4.6",
+    "clack": "0.5.3",
     "load_average": [
-      12.9,
-      28.1,
-      19.6,
-      15.3,
-      13.8,
-      16.4,
-      17.6,
+      11.1,
+      17.2,
+      16.7,
       13.1,
-      11.5
+      12.6,
+      10.6,
+      9.3,
+      8.3,
+      8.1
     ],
     "tauri": "2.13.1",
     "tauri_cli": "2.13.1",
     "create_tauri_app": "4.7.5",
     "rustc": "rustc 1.97.0 (2d8144b78 2026-07-07)",
-    "lockfile_packages": 418
+    "lockfile_packages": 418,
+    "window_rows_measured": {
+      "date": "2026-12-21T21:47:20Z",
+      "bezel": "0.4.3",
+      "clack": "0.5.1",
+      "tauri": "2.13.1"
+    }
   },
   "bezel": {
     "first_release_build": {
       "n": 3,
-      "median_ms": 1955.3,
-      "min_ms": 1861.0,
-      "max_ms": 2314.4,
+      "median_ms": 3385.3,
+      "min_ms": 2976.0,
+      "max_ms": 5508.4,
       "samples_ms": [
-        2314.4,
-        1955.3,
-        1861.0
+        5508.4,
+        3385.3,
+        2976.0
       ]
     },
     "edit_release_rebuild": {
       "n": 5,
-      "median_ms": 1567.1,
-      "min_ms": 1281.4,
-      "max_ms": 1822.9,
+      "median_ms": 2104.6,
+      "min_ms": 1853.0,
+      "max_ms": 2570.1,
       "samples_ms": [
-        1822.9,
-        1684.7,
-        1519.4,
-        1281.4,
-        1567.1
+        2570.1,
+        1853.0,
+        2104.6,
+        2543.8,
+        1919.9
       ]
     },
     "binary_bytes": 307672,
+    "disk": {
+      "written_in_project_bytes": 0,
+      "shared_cache_bytes": 462369
+    },
+    "headless_ipc_roundtrip": {
+      "n": 5,
+      "median_ms": 235.7,
+      "min_ms": 231.6,
+      "max_ms": 646.9,
+      "samples_ms": [
+        646.9,
+        231.6,
+        235.7,
+        231.7,
+        276.3
+      ]
+    },
     "launch_to_window": {
       "n": 5,
       "median_ms": 312.7,
@@ -79,51 +102,37 @@
         5,
         5
       ]
-    },
-    "disk": {
-      "written_in_project_bytes": 0,
-      "shared_cache_bytes": 459173
-    },
-    "headless_ipc_roundtrip": {
-      "n": 5,
-      "median_ms": 278.1,
-      "min_ms": 259.4,
-      "max_ms": 599.6,
-      "samples_ms": [
-        599.6,
-        259.4,
-        278.1,
-        291.5,
-        268.7
-      ]
     }
   },
   "tauri": {
     "first_release_build": {
       "n": 3,
-      "median_ms": 71620.8,
-      "min_ms": 70162.6,
-      "max_ms": 77802.1,
+      "median_ms": 109087.0,
+      "min_ms": 87896.6,
+      "max_ms": 132761.3,
       "samples_ms": [
-        77802.1,
-        71620.8,
-        70162.6
+        132761.3,
+        109087.0,
+        87896.6
       ]
     },
     "edit_release_rebuild": {
       "n": 5,
-      "median_ms": 53333.6,
-      "min_ms": 49559.5,
-      "max_ms": 56737.8,
+      "median_ms": 49519.2,
+      "min_ms": 47623.8,
+      "max_ms": 52689.8,
       "samples_ms": [
-        56284.7,
-        56737.8,
-        51100.6,
-        49559.5,
-        53333.6
+        52689.8,
+        49519.2,
+        49069.8,
+        49707.2,
+        47623.8
       ]
     },
-    "binary_bytes": 3993232,
+    "binary_bytes": 4009744,
+    "disk": {
+      "target_dir_bytes": 991550509
+    },
     "launch_to_window": {
       "n": 5,
       "median_ms": 197.0,
@@ -154,9 +163,6 @@
         5,
         5
       ]
-    },
-    "disk": {
-      "target_dir_bytes": 990222746
     }
   }
 }

@@ -12,7 +12,8 @@ Bezel's binary is written next to its project; Tauri's stays in target/.
   python3 bench/bench_bezel.py            # Bezel only
   python3 bench/bench_bezel.py --tauri    # also builds Tauri (npm, cargo, ~10 min)
 
-Windows open on screen for the launch and memory runs.
+Windows open on screen for the launch and memory runs. --no-windows leaves those
+out and keeps the ones in the results file, with the versions they were measured on.
 """
 import argparse, json, os, pathlib, platform, shutil, statistics, subprocess, time
 
@@ -115,6 +116,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tauri", action="store_true", help="also build and measure the stock Tauri 2 starter")
     ap.add_argument("--keep", action="store_true", help="keep bench/tmp")
+    ap.add_argument("--no-windows", action="store_true", help="open no window; keep the recorded launch and memory rows")
     args = ap.parse_args()
     shutil.rmtree(TMP, ignore_errors=True)
     TMP.mkdir(parents=True)
@@ -144,7 +146,7 @@ def main():
         assert '"pong":true' in out, out
         headless.append(ms)
 
-    if platform.system() == "Darwin":
+    if platform.system() == "Darwin" and not args.no_windows:
         probe = TMP / "window_probe"
         run(["clang", "-O2", "-framework", "ApplicationServices", "-o", probe, BENCH / "window_probe.c"])
         for _ in range(5):
@@ -166,6 +168,12 @@ def main():
     system, machine = platform.system().lower(), platform.machine()
     arch = "apple-silicon-arm64" if (system, machine) == ("darwin", "arm64") else f"{system}-{machine}"
     out = BENCH / "results" / f"{arch}.json"
+    if args.no_windows and out.exists():
+        old = json.loads(out.read_text())
+        data["meta"]["window_rows_measured"] = old["meta"].get("window_rows_measured") or {
+            k: old["meta"][k] for k in ("date", "bezel", "clack", "tauri") if k in old["meta"]}
+        for name in ("bezel", "tauri"):
+            data.get(name, {}).update({k: v for k, v in old.get(name, {}).items() if k in ("launch_to_window", "memory_footprint")})
     if args.tauri:
         out.write_text(json.dumps(data, indent=2) + "\n")
         print(f"Wrote {out}")

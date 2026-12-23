@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Pack dist/bezel-<version>-<os>-<arch>.tar.gz, then prove the unpacked copy
 # can create, build and run an app with no checkout and no BEZEL_HOME.
+# On macOS a release is signed: set BEZEL_SIGN_IDENTITY, or BEZEL_UNSIGNED=1 for a trial build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export BEZEL_NO_UPDATE_CHECK=1
@@ -9,11 +10,24 @@ case "$(uname -s)" in Darwin) os=macos ;; Linux) os=linux ;; *) echo "unsupporte
 case "$(uname -m)" in arm64 | aarch64) arch=arm64 ;; *) arch=$(uname -m) ;; esac
 tmp=$(mktemp -d /tmp/bezel-package.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
+min_macos=14.0
+if [[ $os == macos && -z ${BEZEL_SIGN_IDENTITY:-} && ${BEZEL_UNSIGNED:-} != 1 ]]; then
+    echo "package: set BEZEL_SIGN_IDENTITY, or BEZEL_UNSIGNED=1 for a trial build" >&2; exit 1
+fi
 rm -rf dist
 mkdir -p dist "$tmp/pack"
 # Clack records its cache path in the binary, so build with one outside $HOME.
-CLACK_CACHE_DIR="$tmp/cache" "${CLACK:-clack}" build --release -o "$tmp/pack/bezel" .
+# Without a target the binary only starts on the macOS version it was built on (0.4.5 needed macOS 27).
+MACOSX_DEPLOYMENT_TARGET=$min_macos CLACK_CACHE_DIR="$tmp/cache" "${CLACK:-clack}" build --release -o "$tmp/pack/bezel" .
 if LC_ALL=C grep -aFq -- "$HOME" "$tmp/pack/bezel"; then echo "FAIL: binary contains $HOME" >&2; exit 1; fi
+if [[ $os == macos ]]; then
+    got=$(vtool -show-build "$tmp/pack/bezel" | awk '$1 == "minos" { print $2; exit }')
+    [[ $got == "$min_macos" ]] || { echo "FAIL: the binary needs macOS $got, not $min_macos" >&2; exit 1; }
+    if [[ -n ${BEZEL_SIGN_IDENTITY:-} ]]; then
+        codesign --force --options runtime --timestamp --identifier bezel --sign "$BEZEL_SIGN_IDENTITY" "$tmp/pack/bezel"
+        codesign --verify --strict "$tmp/pack/bezel"
+    fi
+fi
 name="bezel-$("$tmp/pack/bezel" --version | awk '{print $2}')-$os-$arch"
 files=$(git ls-files clack.toml src platform runtime docs PRIVACY.md LICENSE NOTICE README.md)
 # Do not publish the builder's account name as the owner of every file.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.6 - 2026-12-22
+
+- Rebuilt on Clack 0.5.3.
+- `bezel_version()` in the C header gives the version of Bezel. It still said 0.2.0.
+- The macOS download is signed and starts on macOS 14 or newer. 0.4.5 needed macOS 27.
+
 ## 0.4.5 - 2026-12-22
 
 - Rebuilt on Clack 0.5.2, which apps you build now need too.

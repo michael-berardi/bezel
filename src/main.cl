@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-// Bezel 0.4 | native CLI, app policy and trusted IPC dispatcher.
+// Bezel | native CLI, app policy and trusted IPC dispatcher.
 mod update;
 #[axiom] extern "C" fn bezel_quote(s: String) -> String;
 #[axiom] extern "C" fn bezel_bridge_register_asset(path: String, bytes: String) -> i64;
@@ -24,7 +24,7 @@ mod update;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
 
-fn version() -> String { "0.4.5" }
+fn version() -> String { "0.4.6" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
