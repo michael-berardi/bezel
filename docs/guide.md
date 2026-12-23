@@ -26,7 +26,7 @@ bezel run myapp                                   # Interactive native desktop w
 bezel run myapp --headless \
   --eval "await window.bezel.invoke('ping', {n: 21})" \
   --screenshot /tmp/myapp.png                     # Deterministic agent verification
-bezel build --release -o myapp_bin myapp          # Single ~300 KiB standalone native binary
+bezel build --release -o myapp_bin myapp          # Single ~320 KiB standalone native binary
 ```
 
 ### Mirror: a disposable, effect-denied twin
