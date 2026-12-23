@@ -50,6 +50,12 @@ headless still needs a display server (`xvfb-run` works).
 - Built-in page commands are denied until native code calls
   `bezel_set_capabilities`. `bezel.clipboard.read()` rejecting with
   "capability denied" is working as designed.
+- On macOS the window opens before the page, in the colour
+  `bezel__page_background` reads from the HTML and CSS. A colour it is not sure
+  of must stay "unknown": a wrong one is a visible flash. Add a case to
+  `tests/background.c` for every rule you teach it.
+- `tests/launch.sh` tests real windowed launches without showing them. Never
+  start `tests/launch_host.c` outside `bench/window_probe`.
 - The default Content-Security-Policy blocks `eval` and remote loads from the
   page. Use `bezel_set_csp` if the app needs them.
 - `bezel_register_asset` does not copy the bytes. Pass static data.

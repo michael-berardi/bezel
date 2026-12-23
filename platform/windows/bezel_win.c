@@ -17,6 +17,9 @@
  * into an IStream; Range requests get the whole body; the tray has an icon
  * and tooltip only, so `title` is the tooltip when `tooltip` is NULL.
  *
+ * Launch gap: the window waits for the page. Only macOS shows it sooner, in the
+ * page's background colour (bezel__page_background).
+ *
  * Mirror gap: headless and mirror runs keep their WebView2 profile in a
  * separate "-headless" user-data folder. That never touches the app's own
  * profile, but unlike macOS and Linux it is reused by the next mirror run

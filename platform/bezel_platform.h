@@ -38,7 +38,7 @@
 extern "C" {
 #endif
 
-#define BEZEL_VERSION "0.4.6"
+#define BEZEL_VERSION "0.4.7"
 #define BEZEL_ABI_VERSION 1
 
 #ifndef BEZEL_API
@@ -577,6 +577,644 @@ BEZEL__INTERNAL const char *bezel__set_entry(const char *entry_url)
         bezel__g.entry_origin[n] = 0;
     }
     return entry_url;
+}
+
+/* ---- the page's background, before there is a page --------------------- */
+
+/* A window that opens before its page has been drawn must already have the
+ * page's colour, or the user sees a flash. This reads the colour from the
+ * embedded HTML and CSS, not from what a script may do later. A rule it cannot
+ * judge (an unknown media query, html.dark, @layer, @import, an image, a colour
+ * format it does not know) means "unknown", and the backend then waits for the
+ * page. <meta name="bezel-background" content="#rrggbb">,
+ * with an optional media="(prefers-color-scheme: dark)", overrides the CSS. */
+
+typedef struct BezelSpan {
+    const char *p, *end;
+} BezelSpan;
+
+typedef struct BezelCss {
+    const char *css;       /* every style sheet in order, comments removed */
+    char *cls[2], *id[2], *style[2]; /* attributes of <html> and <body> */
+    int dark;
+    /* one lookup: a custom property, or the background when var is NULL */
+    const char *var;
+    BezelSpan val[2];
+    long rank[2];          /* -1 until a rule matches */
+    int maybe;             /* a rule that might apply sets it */
+    int lookups;           /* so far; var() can nest without end */
+} BezelCss;
+
+BEZEL__INTERNAL int bezel__lower(int c)
+{
+    return c >= 'A' && c <= 'Z' ? c + 32 : c;
+}
+
+BEZEL__INTERNAL int bezel__space(int c)
+{
+    return c == ' ' || (c >= '\t' && c <= '\r');
+}
+
+BEZEL__INTERNAL int bezel__ident(int c)
+{
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '-' || c == '_' || (c & 0x80);
+}
+
+BEZEL__INTERNAL BezelSpan bezel__trim(const char *p, const char *end)
+{
+    BezelSpan s;
+    while (p < end && bezel__space(*p)) p++;
+    while (end > p && bezel__space(end[-1])) end--;
+    s.p = p;
+    s.end = end;
+    return s;
+}
+
+/* Case-insensitive: does [p, end) start with the lower-case `word`? */
+BEZEL__INTERNAL int bezel__starts(const char *p, const char *end,
+                                  const char *word)
+{
+    for (; *word; p++, word++)
+        if (p >= end || bezel__lower(*p) != *word) return 0;
+    return 1;
+}
+
+BEZEL__INTERNAL int bezel__is(BezelSpan s, const char *word)
+{
+    return (size_t)(s.end - s.p) == strlen(word) &&
+           bezel__starts(s.p, s.end, word);
+}
+
+BEZEL__INTERNAL const char *bezel__find(const char *p, const char *end,
+                                        const char *word)
+{
+    for (; p < end; p++)
+        if (bezel__starts(p, end, word)) return p;
+    return NULL;
+}
+
+/* One past the character, string or bracketed group at p. */
+BEZEL__INTERNAL const char *bezel__css_skip(const char *p, const char *end)
+{
+    int depth = 0;
+    do {
+        char c = *p++;
+        if (c == '\\') {
+            if (p < end) p++;
+        } else if (c == '"' || c == '\'') {
+            while (p < end && *p != c) p += *p == '\\' && end - p > 1 ? 2 : 1;
+            if (p < end) p++;
+        } else if (c == '(' || c == '[' || c == '{') {
+            depth++;
+        } else if ((c == ')' || c == ']' || c == '}') && depth) {
+            depth--;
+        }
+    } while (depth && p < end);
+    return p;
+}
+
+/* First of the characters in `stop` outside strings and brackets, or end. */
+BEZEL__INTERNAL const char *bezel__css_until(const char *p, const char *end,
+                                             const char *stop)
+{
+    while (p < end && !strchr(stop, *p)) p = bezel__css_skip(p, end);
+    return p < end ? p : end;
+}
+
+/* 1 the media query holds, 0 it does not, -1 not known here. */
+BEZEL__INTERNAL int bezel__css_media(BezelSpan q, int dark)
+{
+    char text[64];
+    const char *t = text;
+    size_t n = 0;
+    for (; q.p < q.end; q.p++) {
+        if (bezel__space(*q.p)) continue;
+        if (n + 1 >= sizeof text) return -1;
+        text[n++] = (char)bezel__lower(*q.p);
+    }
+    text[n] = 0;
+    if (!strncmp(t, "only", 4)) t += 4;
+    if (!strncmp(t, "screenand", 9)) t += 9;
+    if (!*t || !strcmp(t, "all") || !strcmp(t, "screen")) return 1;
+    if (!strcmp(t, "print")) return 0;
+    if (!strcmp(t, "(prefers-color-scheme:dark)")) return dark;
+    if (!strcmp(t, "(prefers-color-scheme:light)")) return !dark;
+    return -1;
+}
+
+BEZEL__INTERNAL int bezel__has_word(const char *list, const char *word,
+                                    size_t n)
+{
+    while (list && *list) {
+        size_t len = 0;
+        while (bezel__space(*list)) list++;
+        while (list[len] && !bezel__space(list[len])) len++;
+        if (len == n && n && !memcmp(list, word, n)) return 1;
+        list += len;
+    }
+    return 0;
+}
+
+/* Does this selector reach <html> (bit 0) or <body> (bit 1)? Sets *rank to its
+ * specificity, or to -1 when that depends on something not known here. */
+BEZEL__INTERNAL int bezel__css_target(const BezelCss *c, BezelSpan s,
+                                      long *rank)
+{
+    const char *p = s.p, *last = s.p, *q;
+    int who = 3, named = 0, sure = 1, el, own[2] = { 1, 1 };
+    long ids = 0, classes = 0, tags = 0;
+
+    if (s.p == s.end) return 0;
+    while (p < s.end) { /* the part after the last combinator */
+        if (bezel__space(*p) || *p == '>' || *p == '+' || *p == '~')
+            last = p + 1;
+        p = bezel__css_skip(p, s.end);
+    }
+    p = last;
+    if (p < s.end && *p == '*') {
+        p++;
+        named = 1;
+    } else if (p < s.end && bezel__ident(*p)) {
+        BezelSpan tag;
+        for (q = p; q < s.end && bezel__ident(*q); q++) {}
+        tag.p = p;
+        tag.end = q;
+        who = bezel__is(tag, "html") ? 1 : bezel__is(tag, "body") ? 2 : 0;
+        if (!who) return 0;
+        named = 1;
+        tags++;
+        p = q;
+    }
+    while (p < s.end) {
+        char kind = *p;
+        q = bezel__css_skip(p, s.end);
+        if (kind == '.' || kind == '#') {
+            for (q = p + 1; q < s.end && (bezel__ident(*q) || *q == '\\');)
+                q += *q == '\\' && s.end - q > 1 ? 2 : 1;
+            for (el = 0; el < 2; el++)
+                own[el] &= bezel__has_word(kind == '.' ? c->cls[el] : c->id[el],
+                                           p + 1, (size_t)(q - p - 1));
+            if (kind == '.') classes++;
+            else ids++;
+        } else if (kind == ':') {
+            if (s.end - p > 1 && p[1] == ':') return 0; /* ::before */
+            for (q = p + 1; q < s.end && bezel__ident(*q); q++) {}
+            if (q - p == 5 && bezel__starts(p, s.end, ":root")) {
+                who &= 1;
+                named = 1;
+                classes++;
+            } else {
+                BezelSpan all;
+                all.p = p;
+                all.end = s.end;
+                if (!named && !bezel__find(all.p, all.end, "html") &&
+                    !bezel__find(all.p, all.end, "body") &&
+                    !bezel__find(all.p, all.end, ":root"))
+                    return 0;
+                named = 1;
+                sure = 0;
+                q = s.end;
+            }
+        } else {
+            sure = 0; /* [data-theme=dark] and anything new */
+        }
+        p = q;
+    }
+    if (!(own[0] && own[1])) {
+        int hit = (own[0] ? 1 : 0) | (own[1] ? 2 : 0);
+        if (hit & who) who &= hit;
+        else if (named || c->var) sure = 0; /* html.dark, or .dark { --bg } */
+        else return 0;
+    }
+    if (last != s.p) { /* only "html body" is certain */
+        BezelSpan up = bezel__trim(s.p, last - 1);
+        if (!named) return 0;
+        if (bezel__is(up, "html") || bezel__is(up, ":root")) tags++;
+        else sure = 0;
+    }
+    if (!named && !sure && !c->var) return 0;
+    *rank = sure ? (ids << 16) + (classes << 8) + tags : -1;
+    return who;
+}
+
+/* Applies the declarations in [p, end) to the elements in `who`. */
+BEZEL__INTERNAL void bezel__css_block(BezelCss *c, const char *p,
+                                      const char *end, int who, long rank)
+{
+    while (p < end) {
+        const char *stop = bezel__css_until(p, end, ";{");
+        const char *colon;
+        BezelSpan name, val;
+        int el, hit;
+        if (stop < end && *stop == '{') { /* a nested rule */
+            const char *close = bezel__css_skip(stop, end);
+            if (bezel__find(stop, close, c->var ? c->var : "background"))
+                c->maybe = 1;
+            p = close;
+            continue;
+        }
+        colon = bezel__css_until(p, stop, ":");
+        name = bezel__trim(p, colon);
+        val = bezel__trim(colon < stop ? colon + 1 : stop, stop);
+        p = stop < end ? stop + 1 : end;
+        if (val.p == val.end) continue;
+        if (!c->var && bezel__is(name, "background-image") &&
+            !bezel__is(val, "none"))
+            c->maybe = 1;
+        /* Custom properties are case-sensitive; keep to one spelling. */
+        hit = c->var ? bezel__is(name, c->var)
+                     : bezel__is(name, "background") ||
+                           bezel__is(name, "background-color");
+        if (!hit) continue;
+        if (rank < 0) {
+            c->maybe = 1;
+            continue;
+        }
+        if (val.end - val.p > 10 && bezel__starts(val.end - 10, val.end,
+                                                  "!important")) {
+            val = bezel__trim(val.p, val.end - 10);
+            rank |= 1L << 28;
+        }
+        for (el = 0; el < 2; el++)
+            if ((who & (1 << el)) && rank >= c->rank[el]) {
+                c->rank[el] = rank;
+                c->val[el] = val;
+            }
+        rank &= ~(1L << 28);
+    }
+}
+
+/* `sure` is 0 inside a condition that cannot be judged here. */
+BEZEL__INTERNAL void bezel__css_walk(BezelCss *c, const char *p,
+                                     const char *end, int sure, int depth)
+{
+    while (p < end) {
+        const char *open, *close, *inner_end;
+        while (p < end && (bezel__space(*p) || *p == ';' || *p == '}')) p++;
+        if (p >= end) return;
+        open = bezel__css_until(p, end, "{;");
+        if (open >= end || *open == ';') { /* @import, @layer a, b; */
+            if (bezel__starts(p, end, "@import")) c->maybe = 1;
+            p = open < end ? open + 1 : end;
+            continue;
+        }
+        close = bezel__css_skip(open, end);
+        inner_end = close > open + 1 && close[-1] == '}' ? close - 1 : close;
+        if (*p == '@') {
+            int on = -2; /* skip: @font-face, @keyframes, @page ... */
+            if (bezel__starts(p, open, "@media"))
+                on = bezel__css_media(bezel__trim(p + 6, open), c->dark);
+            else if (bezel__starts(p, open, "@layer") ||
+                     bezel__starts(p, open, "@supports") ||
+                     bezel__starts(p, open, "@container") ||
+                     bezel__starts(p, open, "@scope"))
+                on = -1;
+            if (on == 1 || on == -1) {
+                if (depth > 8) c->maybe = 1;
+                else bezel__css_walk(c, open + 1, inner_end, sure && on == 1,
+                                     depth + 1);
+            }
+        } else {
+            while (p < open) {
+                const char *comma = bezel__css_until(p, open, ",");
+                long rank = 0;
+                int who = bezel__css_target(c, bezel__trim(p, comma), &rank);
+                if (who)
+                    bezel__css_block(c, open + 1, inner_end, who,
+                                     sure ? rank : -1);
+                p = comma + 1;
+            }
+        }
+        p = close;
+    }
+}
+
+/* Looks up `var` (or the background) for both elements. */
+BEZEL__INTERNAL void bezel__css_query(BezelCss *c, const char *var)
+{
+    int el;
+    c->var = var;
+    c->maybe = 0;
+    for (el = 0; el < 2; el++) {
+        c->rank[el] = -1;
+        c->val[el].p = c->val[el].end = NULL;
+    }
+    bezel__css_walk(c, c->css, c->css + strlen(c->css), 1, 0);
+    for (el = 0; el < 2; el++)
+        if (c->style[el])
+            bezel__css_block(c, c->style[el], c->style[el] + strlen(c->style[el]),
+                             1 << el, 1L << 27);
+}
+
+/* Copies a value with every var() replaced. Returns 0, or -1 if unknown. */
+BEZEL__INTERNAL int bezel__css_expand(BezelCss *c, BezelSpan v, int el,
+                                      BezelBuf *out, int depth)
+{
+    if (depth > 8) return -1;
+    while (v.p < v.end) {
+        char name[128];
+        BezelSpan arg, got;
+        const char *close, *comma;
+        size_t n;
+        if (!bezel__starts(v.p, v.end, "var(")) {
+            bezel__buf_put(out, v.p++, 1);
+            continue;
+        }
+        close = bezel__css_skip(v.p + 3, v.end);
+        comma = bezel__css_until(v.p + 4, close - 1, ",");
+        arg = bezel__trim(v.p + 4, comma);
+        n = (size_t)(arg.end - arg.p);
+        if (n < 3 || n >= sizeof name) return -1;
+        memcpy(name, arg.p, n);
+        name[n] = 0;
+        for (n = 0; name[n]; n++)
+            if (name[n] != bezel__lower(name[n])) return -1;
+        if (++c->lookups > 32) return -1;
+        bezel__css_query(c, name);
+        if (c->maybe) return -1;
+        got = c->rank[el] >= 0 ? c->val[el] : c->val[0]; /* inherited */
+        if (!got.p) { /* the fallback */
+            if (comma >= close - 1) return -1;
+            got = bezel__trim(comma + 1, close - 1);
+        }
+        if (bezel__css_expand(c, got, el, out, depth + 1)) return -1;
+        v.p = close;
+    }
+    return 0;
+}
+
+/* 1 a solid colour, 0 see-through, -1 anything else. */
+BEZEL__INTERNAL int bezel__css_color(const char *text, unsigned char rgb[3])
+{
+    BezelSpan s = bezel__trim(text, text + strlen(text));
+    double num[4] = { 0, 0, 0, 1 };
+    int n = 0, i;
+    if (s.p < s.end && *s.p == '#') {
+        int hex[8], len = (int)(s.end - s.p) - 1;
+        if (len != 3 && len != 4 && len != 6 && len != 8) return -1;
+        for (i = 0; i < len; i++)
+            if ((hex[i] = bezel__hex((unsigned char)s.p[1 + i])) < 0) return -1;
+        for (i = 0; i < 3; i++)
+            rgb[i] = (unsigned char)(len < 6 ? hex[i] * 17
+                                             : hex[2 * i] * 16 + hex[2 * i + 1]);
+        if (len == 4) return hex[3] == 15 ? 1 : hex[3] ? -1 : 0;
+        if (len == 8) {
+            i = hex[6] * 16 + hex[7];
+            return i == 255 ? 1 : i ? -1 : 0;
+        }
+        return 1;
+    }
+    if (bezel__is(s, "transparent") || bezel__is(s, "none")) return 0;
+    if (bezel__is(s, "white") || bezel__is(s, "black")) {
+        memset(rgb, bezel__is(s, "white") ? 255 : 0, 3);
+        return 1;
+    }
+    if (bezel__starts(s.p, s.end, "rgb(")) s.p += 4;
+    else if (bezel__starts(s.p, s.end, "rgba(")) s.p += 5;
+    else return -1;
+    while (s.p < s.end && *s.p != ')') {
+        double v = 0, unit = 1;
+        int digits = 0;
+        if (bezel__space(*s.p) || *s.p == ',' || *s.p == '/') {
+            s.p++;
+            continue;
+        }
+        for (; s.p < s.end && *s.p >= '0' && *s.p <= '9' && digits < 9;
+             s.p++, digits++)
+            v = v * 10 + (*s.p - '0');
+        if (s.p < s.end && *s.p == '.')
+            for (s.p++; s.p < s.end && *s.p >= '0' && *s.p <= '9';
+                 s.p++, digits++)
+                v += (*s.p - '0') * (unit /= 10);
+        if (!digits || n > 3) return -1;
+        if (s.p < s.end && *s.p == '%') {
+            if (n < 3) return -1;
+            v /= 100;
+            s.p++;
+        }
+        num[n++] = v;
+    }
+    if (n < 3 || s.end - s.p != 1) return -1;
+    if (num[3] < 1) return num[3] > 0 ? -1 : 0;
+    for (i = 0; i < 3; i++)
+        rgb[i] = (unsigned char)(num[i] > 255 ? 255 : num[i] + 0.5);
+    return 1;
+}
+
+/* A tag's attribute value, malloc'd, or NULL. */
+BEZEL__INTERNAL char *bezel__attr(const char *p, const char *end,
+                                  const char *want)
+{
+    while (p < end) {
+        BezelSpan name, val;
+        char *copy;
+        while (p < end && (bezel__space(*p) || *p == '/')) p++;
+        name.p = p;
+        while (p < end && !bezel__space(*p) && *p != '=' && *p != '/') p++;
+        name.end = p;
+        while (p < end && bezel__space(*p)) p++;
+        val.p = val.end = p;
+        if (p < end && *p == '=') {
+            for (p++; p < end && bezel__space(*p);) p++;
+            if (p < end && (*p == '"' || *p == '\'')) {
+                char quote = *p++;
+                val.p = p;
+                while (p < end && *p != quote) p++;
+                val.end = p;
+                if (p < end) p++;
+            } else {
+                val.p = p;
+                while (p < end && !bezel__space(*p)) p++;
+                val.end = p;
+            }
+        } else if (name.p == name.end) {
+            p++;
+        }
+        if (!bezel__is(name, want)) continue;
+        copy = (char *)malloc((size_t)(val.end - val.p) + 1);
+        if (!copy) return NULL;
+        memcpy(copy, val.p, (size_t)(val.end - val.p));
+        copy[val.end - val.p] = 0;
+        return copy;
+    }
+    return NULL;
+}
+
+/* Appends a style sheet without its comments, inside its media query. */
+BEZEL__INTERNAL void bezel__css_add(BezelBuf *b, const char *p,
+                                    const char *end, const char *media)
+{
+    if (media) {
+        bezel__buf_str(b, "@media ");
+        bezel__buf_str(b, media);
+        bezel__buf_str(b, "{");
+    }
+    while (p < end) {
+        const char *q = p;
+        while (q < end && !(end - q > 1 && q[0] == '/' && q[1] == '*')) q++;
+        bezel__buf_put(b, p, (size_t)(q - p));
+        if (q >= end) break;
+        bezel__buf_put(b, " ", 1);
+        for (q += 2; q < end && !(end - q > 1 && q[0] == '*' && q[1] == '/');)
+            q++;
+        p = end - q > 1 ? q + 2 : end;
+    }
+    bezel__buf_str(b, media ? "}\n" : "\n");
+}
+
+/* The sheet a <link> names. Returns 0, or -1 if this cannot tell. */
+BEZEL__INTERNAL int bezel__css_link(BezelBuf *b, const char *entry,
+                                    const char *href, const char *media)
+{
+    const BezelAsset *a = NULL;
+    BezelBuf url = { NULL, 0, 0, 0 };
+    char *full;
+    int status;
+    if (!bezel__has_origin(href, "bezel://app")) {
+        size_t n = strcspn(href, ":/?#");
+        if (href[n] == ':' || !strncmp(href, "//", 2)) return -1;
+        if (*href == '/') {
+            bezel__buf_str(&url, "bezel://app");
+        } else {
+            for (n = strcspn(entry, "?#"); n && entry[n - 1] != '/';) n--;
+            if (n <= sizeof "bezel://app" - 1)
+                bezel__buf_str(&url, "bezel://app/");
+            else
+                bezel__buf_put(&url, entry, n);
+        }
+    }
+    bezel__buf_str(&url, href);
+    full = bezel__buf_take(&url);
+    status = full ? bezel__resolve_url(full, &a) : 400;
+    free(full);
+    if (status == 200)
+        bezel__css_add(b, (const char *)a->bytes,
+                       (const char *)a->bytes + a->len, media);
+    return status == 400 ? -1 : 0; /* a missing sheet changes nothing */
+}
+
+/* Fills rgb and returns 1 when the first page's background is certain. */
+BEZEL__INTERNAL int bezel__page_background(const char *entry, int dark,
+                                           unsigned char rgb[3])
+{
+    const BezelAsset *a;
+    const char *p, *end;
+    BezelBuf css = { NULL, 0, 0, 0 };
+    BezelCss c;
+    char *sheet = NULL;
+    int el, known = -1;
+
+    memset(&c, 0, sizeof c);
+    c.dark = dark;
+    if (bezel__resolve_url(entry, &a) != 200 || !a->is_html) return 0;
+    p = (const char *)a->bytes;
+    end = p + a->len;
+    while (known < 0 && p < end) {
+        const char *tag, *close;
+        char *name = NULL, *text = NULL, *media = NULL;
+        BezelSpan t;
+        if (*p++ != '<') continue;
+        if (bezel__starts(p, end, "!--")) {
+            p = bezel__find(p + 3, end, "-->");
+            if (!p) break;
+            continue;
+        }
+        for (tag = p; p < end && bezel__ident(*p); p++) {}
+        t.p = tag;
+        t.end = p;
+        for (close = p; close < end && *close != '>'; close++)
+            if (*close == '"' || *close == '\'') {
+                const char *q = (const char *)memchr(close + 1, *close,
+                                                     (size_t)(end - close - 1));
+                if (!q) { /* the tag never ends */
+                    close = end;
+                    break;
+                }
+                close = q;
+            }
+        media = bezel__attr(p, close, "media");
+        if (bezel__is(t, "html") || bezel__is(t, "body")) {
+            el = bezel__is(t, "body");
+            if (!c.cls[el]) c.cls[el] = bezel__attr(p, close, "class");
+            if (!c.id[el]) c.id[el] = bezel__attr(p, close, "id");
+            if (!c.style[el]) c.style[el] = bezel__attr(p, close, "style");
+        } else if (bezel__is(t, "base")) {
+            known = 0;
+        } else if (bezel__is(t, "meta")) {
+            name = bezel__attr(p, close, "name");
+            text = bezel__attr(p, close, "content");
+            if (name && text && !strcmp(name, "bezel-background") &&
+                (!media || bezel__css_media(
+                               bezel__trim(media, media + strlen(media)),
+                               dark) == 1)) {
+                known = bezel__css_color(text, rgb) == 1;
+                if (!known)
+                    fprintf(stderr, "bezel: bezel-background must be a solid "
+                                    "colour such as #15191f, not \"%s\"\n",
+                            text);
+            }
+        } else if (bezel__is(t, "link")) {
+            name = bezel__attr(p, close, "rel");
+            text = bezel__attr(p, close, "href");
+            if (name && text &&
+                bezel__find(name, name + strlen(name), "stylesheet") &&
+                (strcmp(name, "stylesheet") ||
+                 bezel__css_link(&css, entry, text, media)))
+                known = 0;
+        } else if (bezel__is(t, "style") || bezel__is(t, "script") ||
+                   bezel__is(t, "noscript") || bezel__is(t, "template")) {
+            char stop[16] = "</";
+            const char *body = close < end ? close + 1 : end, *q;
+            size_t i;
+            for (i = 0; i < (size_t)(t.end - t.p); i++)
+                stop[2 + i] = (char)bezel__lower(t.p[i]);
+            q = bezel__find(body, end, stop);
+            if (!q) q = end;
+            if (bezel__is(t, "style")) bezel__css_add(&css, body, q, media);
+            close = q;
+        }
+        free(name);
+        free(text);
+        free(media);
+        p = close;
+    }
+    sheet = bezel__buf_take(&css);
+    if (known < 0 && sheet) {
+        int kind[2];
+        unsigned char col[2][3];
+        BezelSpan val[2];
+        c.css = sheet;
+        bezel__css_query(&c, NULL);
+        known = !c.maybe;
+        val[0] = c.val[0];
+        val[1] = c.val[1];
+        for (el = 0; el < 2 && known; el++) {
+            BezelBuf text = { NULL, 0, 0, 0 };
+            char *flat;
+            kind[el] = 0;
+            if (!val[el].p) continue;
+            known = !bezel__css_expand(&c, val[el], el, &text, 0);
+            flat = bezel__buf_take(&text);
+            kind[el] = flat ? bezel__css_color(flat, col[el]) : -1;
+            free(flat);
+            if (kind[el] < 0) known = 0;
+        }
+        /* The window takes the root's colour, or the body's when the root has
+         * none. With two colours a short body shows both. */
+        if (known) {
+            known = kind[0] && kind[1] ? !memcmp(col[0], col[1], 3)
+                                       : kind[0] || kind[1];
+            if (known) memcpy(rgb, col[kind[0] ? 0 : 1], 3);
+        }
+    }
+    free(sheet);
+    for (el = 0; el < 2; el++) {
+        free(c.cls[el]);
+        free(c.id[el]);
+        free(c.style[el]);
+    }
+    return known > 0;
 }
 
 /* ---- minimal JSON reader (validation and field access only) ------------ */

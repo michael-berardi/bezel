@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.4.7 - 2026-12-22
+
+- **On macOS the window opens before the page has loaded**, in the page's own
+  background colour. In the benchmark it is on screen after 90 ms. The stock
+  Tauri 2 starter takes 173 ms. There is no clear change in when the page's
+  text appears, and no clear difference from Tauri there.
+- If Bezel cannot tell the background colour, the window waits for the page as
+  it did before. `<meta name="bezel-background" content="#15191f">` names it.
+  See [the guide](docs/guide.md#when-the-window-appears-macos).
+- A page is now visible while it loads, so an app that draws itself with a
+  script may show an empty window in its background colour first.
+- Apps are about 18 KB larger and use about 2 MB more memory with a window open.
+- The launch benchmark shows no window, runs 30 pairs, and also measures when the
+  page's text appears. `--launches-only` replaces `--no-windows`.
+- `make test` checks the order of a launch and the colour reader.
+
 ## 0.4.6 - 2026-12-22
 
 - Rebuilt on Clack 0.5.3.

@@ -6,9 +6,15 @@
  * Link:   -framework Cocoa -framework WebKit -framework JavaScriptCore
  *         -framework UniformTypeIdentifiers
  * Needs macOS 11.0 or later.
+ *
+ * Launch order: the window goes up first, already in the page's background
+ * colour, and the page is loaded behind it. bezel__page_background decides
+ * whether that colour is known. If it is not, the window waits for the page,
+ * for one second at most.
  */
 #import <Cocoa/Cocoa.h>
 #import <JavaScriptCore/JavaScriptCore.h>
+#import <QuartzCore/CATransaction.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
 
@@ -72,7 +78,6 @@ static void BZOnMainSync(dispatch_block_t block)
 @end
 
 static BezelApp *gApp;
-static BOOL gDidLaunchOnce;
 static NSStatusItem *gStatusItem;
 static BOOL gTrayPending;
 static NSString *gTrayTitle, *gTrayTip;
@@ -122,7 +127,8 @@ static void BZApplyTray(NSString *title, NSString *tip)
     BOOL _tasksPending; /* ...and has not finished yet */
     BOOL _loaded;       /* first main-frame load has settled */
     BOOL _failed;
-    BOOL _revealed;
+    BOOL _revealed; /* the window has been shown */
+    BOOL _backdrop; /* the window has the page's colour until it paints */
     BOOL _stopping;
 }
 
@@ -152,16 +158,18 @@ static void BZApplyTray(NSString *title, NSString *tip)
 
 - (void)applicationDidFinishLaunching:(NSNotification *)note
 {
-    gDidLaunchOnce = YES;
-    [self start];
+    /* An early window asked for the focus before the launch had finished. */
+    if (_revealed && !NSApp.active) [self showMainWindow:nil];
 }
 
 - (void)start
 {
     if (_started) return;
     _started = YES;
-    if (!_headless) [self buildMenu];
     [self buildWindow];
+    [self buildWebView];
+    [_webView loadRequest:[NSURLRequest requestWithURL:_entry]];
+    if (!_headless) [self buildMenu];
     if (gTrayPending) BZApplyTray(gTrayTitle, gTrayTip);
 
     __weak BezelApp *weak = self;
@@ -174,7 +182,6 @@ static void BZApplyTray(NSString *title, NSString *tip)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
                        dispatch_get_main_queue(), ^{ [weak revealWindow]; });
     }
-    [_webView loadRequest:[NSURLRequest requestWithURL:_entry]];
 }
 
 - (void)deadline
@@ -264,6 +271,37 @@ static void BZApplyTray(NSString *title, NSString *tip)
 - (void)revealWindow
 {
     if (!_revealed && !_stopping) [self showMainWindow:nil];
+}
+
+/* Shows the window before there is a web view, if it can look right. */
+- (void)showEarly
+{
+    unsigned char rgb[3];
+    if (_cfg.vibrancy) {
+        /* The blur is the background. */
+    } else if (_cfg.transparent) {
+        return; /* nothing to show without the page */
+    } else {
+        BOOL dark = [[NSApp.effectiveAppearance
+            bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua,
+                                                 NSAppearanceNameDarkAqua ]]
+            isEqualToString:NSAppearanceNameDarkAqua];
+        if (!bezel__page_background(_entry.absoluteString.UTF8String, dark, rgb))
+            return;
+        _window.backgroundColor =
+            [NSColor colorWithSRGBRed:rgb[0] / 255.0
+                                green:rgb[1] / 255.0
+                                 blue:rgb[2] / 255.0
+                                alpha:1];
+        _backdrop = YES;
+    }
+    [self showMainWindow:nil];
+    /* The app is not active yet, so ask for the front explicitly. */
+    [_window orderFrontRegardless];
+    /* Without this the window server hears of the window only when the run
+     * loop starts, after the web view has been built. QuartzCore is loaded by
+     * AppKit; looking the class up keeps it off everyone's link line. */
+    [(Class)NSClassFromString(@"CATransaction") flush];
 }
 
 /* ---- menu -------------------------------------------------------------- */
@@ -368,6 +406,36 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
         _window.backgroundColor = NSColor.clearColor;
     }
 
+    NSView *root;
+    if (vibrancy) {
+        NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:rect];
+        fx.material = NSVisualEffectMaterialUnderWindowBackground;
+        fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
+        fx.state = NSVisualEffectStateFollowsWindowActiveState;
+        root = fx;
+    } else {
+        root = [[NSView alloc] initWithFrame:rect];
+    }
+    _window.contentView = root;
+    if (vibrancy && !frameless) {
+        /* The page sits below the title bar, so grow the window to keep the
+         * configured size for the page itself. */
+        CGFloat bar = NSHeight(_window.frame) -
+                      NSHeight(_window.contentLayoutRect);
+        if (bar > 0) [_window setContentSize:NSMakeSize(w, h + bar)];
+    }
+    if (_headless) {
+        [self configureHeadlessWindow];
+    } else {
+        [_window center];
+        [self showEarly];
+    }
+}
+
+- (void)buildWebView
+{
+    NSView *root = _window.contentView;
+    BOOL vibrancy = _cfg.vibrancy && !_headless;
     WKWebViewConfiguration *conf = [WKWebViewConfiguration new];
     WKUserContentController *ucc = conf.userContentController;
     [conf setURLSchemeHandler:self forURLScheme:@"bezel"];
@@ -386,31 +454,20 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
     if (_cfg.devtools)
         [conf.preferences setValue:@YES forKey:@"developerExtrasEnabled"];
 
-    _webView = [[WKWebView alloc] initWithFrame:rect configuration:conf];
+    _webView = [[WKWebView alloc] initWithFrame:root.bounds configuration:conf];
     _webView.navigationDelegate = self;
     _webView.UIDelegate = self;
     _webView.allowsLinkPreview = NO;
     if (@available(macOS 13.3, *)) _webView.inspectable = _cfg.devtools != 0;
-    if (_cfg.transparent || vibrancy)
+    if (_cfg.transparent || vibrancy || _backdrop)
         [_webView setValue:@NO forKey:@"drawsBackground"];
 
-    NSView *root;
-    if (vibrancy) {
-        NSVisualEffectView *fx = [[NSVisualEffectView alloc] initWithFrame:rect];
-        fx.material = NSVisualEffectMaterialUnderWindowBackground;
-        fx.blendingMode = NSVisualEffectBlendingModeBehindWindow;
-        fx.state = NSVisualEffectStateFollowsWindowActiveState;
-        root = fx;
-    } else {
-        root = [[NSView alloc] initWithFrame:rect];
-    }
-    _window.contentView = root;
     _webView.translatesAutoresizingMaskIntoConstraints = NO;
     [root addSubview:_webView];
     /* With a unified title bar the page starts below it; frameless pages get
      * the whole window. */
     NSLayoutYAxisAnchor *top = root.topAnchor;
-    if (vibrancy && !frameless)
+    if (vibrancy && !_cfg.frameless)
         top = ((NSLayoutGuide *)_window.contentLayoutGuide).topAnchor;
     [NSLayoutConstraint activateConstraints:@[
         [_webView.topAnchor constraintEqualToAnchor:top],
@@ -418,19 +475,8 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
         [_webView.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
         [_webView.trailingAnchor constraintEqualToAnchor:root.trailingAnchor],
     ]];
-
-    if (vibrancy && !frameless) {
-        /* The page sits below the title bar, so grow the window to keep the
-         * configured size for the page itself. */
-        CGFloat bar = NSHeight(_window.frame) -
-                      NSHeight(_window.contentLayoutRect);
-        if (bar > 0) [_window setContentSize:NSMakeSize(w, h + bar)];
-    }
-    if (_headless) {
-        [self configureHeadlessWindow];
-    } else {
-        [_window center];
-    }
+    /* AppKit picks this itself for a window shown after the page. */
+    if (_revealed) [_window makeFirstResponder:_webView];
 }
 
 /* Headless windows are real, on-screen windows that are fully transparent,
@@ -626,6 +672,16 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
     _loaded = YES;
     if (error) _failed = YES;
     [self revealWindow];
+    if (_backdrop && !error) {
+        /* The page has its own background again once it has been drawn, so a
+         * later page without one is white, as in any browser. */
+        __weak BezelApp *weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
+                       dispatch_get_main_queue(), ^{
+                           [weak.webView setValue:@YES
+                                           forKey:@"drawsBackground"];
+                       });
+    }
     [self runTasks];
 }
 
@@ -926,8 +982,9 @@ int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
                                      ? NSApplicationActivationPolicyAccessory
                                      : NSApplicationActivationPolicyRegular];
         app.delegate = gApp;
-        /* applicationDidFinishLaunching: fires once per process. */
-        if (gDidLaunchOnce) [gApp start];
+        /* Before the run loop, so the window does not wait for the event that
+         * tells AppKit the launch has finished. */
+        [gApp start];
         [app run];
 
         code = gApp.exitCode;

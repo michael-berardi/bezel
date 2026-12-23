@@ -20,6 +20,9 @@
  * trust check uses the main-frame URL (keep the default CSP, which blocks
  * foreign frames, unless you trust what you embed).
  *
+ * Launch gap: the window waits for the page. Only macOS shows it sooner, in the
+ * page's background colour (bezel__page_background).
+ *
  * Mirror mode uses the headless path (ephemeral web context, offscreen
  * window) and the shared code in bezel_platform.h. Not yet run on Linux.
  */
