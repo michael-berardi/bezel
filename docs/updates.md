@@ -35,7 +35,7 @@ There is no automatic check and no notice when:
 It goes to stderr after your command, at most once a day for each version:
 
 ```text
-bezel 0.5.0 available (you have 0.4.7) · run: bezel update
+bezel 0.5.0 available (you have 0.4.8) · run: bezel update
 turn on automatic updates: bezel update --auto on · skip: bezel update --skip
 ```
 

@@ -4,7 +4,7 @@ The details behind the [README](../README.md). New versions are covered in [Upda
 
 ## Quick Start
 
-Requires [Clack 0.5.3+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.6.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -13,7 +13,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.4.7-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.4.8-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -113,18 +113,18 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-22 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). The rows marked ¹ were not measured again for 0.4.7: they are from Bezel 0.4.6, earlier the same day. Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-23 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
 
-| Metric | **Bezel 0.4.7 (Clack 0.5.3)** | **Tauri 2.13.1 (stock starter)** | **Result** |
+| Metric | **Bezel 0.4.8 (Clack 0.6.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
-| First release build, empty cache ¹ | **3.39 s** *(2.98–5.51 s, n=3)* | 109.1 s *(87.90–132.76 s, n=3)* | **32× faster** |
-| Release rebuild after a page edit ¹ | **2.10 s** *(1.85–2.57 s, n=5)* | 49.5 s *(47.62–52.69 s, n=5)* | **23× faster** |
-| Standalone binary, as built | **318.1 KiB** | 3.8 MiB | **12× smaller** |
-| Build files in the project after the first build ¹ | **0 B** *(plus 451.5 KiB in one cache shared by all projects)* | 945.6 MiB | **No `target/`** |
-| Launch to window on screen | **90 ms** *(73–641 ms, n=30)* | 173 ms *(136–237 ms, n=30)* | **Bezel takes 0.52× the time** *(95% interval 0.47–0.57)* |
-| Launch to first text on the page | 296 ms *(170–1,021 ms, n=30)* | 263 ms *(165–434 ms, n=30)* | **Bezel is not faster**: 1.13× the time *(0.91–1.51)*, no clear difference |
+| First release build, empty cache | **2.01 s** *(1.90–2.20 s, n=3)* | 82.9 s *(79.97–95.63 s, n=3)* | **41× faster** |
+| Release rebuild after a page edit | **1.83 s** *(1.36–2.00 s, n=5)* | 45.8 s *(45.13–49.35 s, n=5)* | **25× faster** |
+| Standalone binary, as built | **271.6 KiB** | 3.8 MiB | **14× smaller** |
+| Build files in the project after the first build | **0 B** *(plus 469.7 KiB in one cache shared by all projects)* | 945.8 MiB | **No `target/`** |
+| Launch to window on screen | **88 ms** *(75–127 ms, n=30)* | 167 ms *(146–222 ms, n=30)* | **Bezel takes 0.53× the time** *(95% interval 0.50–0.56)* |
+| Launch to first text on the page | 253 ms *(174–372 ms, n=30)* | 260 ms *(174–322 ms, n=30)* | No clear difference: 0.97× the time *(0.72–1.29)* |
 | Memory with the window open | 70.9 MiB *(n=30)* | 71.3 MiB *(n=30)* | About the same |
-| Cold headless WebView + JS↔IPC round trip | 254 ms *(n=5)* | Not built in | |
+| Cold headless WebView + JS↔IPC round trip | 240 ms *(n=5)* | Not built in | |
 
 How it was measured:
 
@@ -137,7 +137,7 @@ How it was measured:
 - "Window on screen" is when macOS lists the window. At that point both windows are still empty: Bezel's has the page's background colour, and the text follows. "First text" is the page's own first contentful paint.
 - Bezel's early window needs a background colour it can read from the page. See [When the window appears](#when-the-window-appears-macos).
 - Memory is the macOS footprint of the app plus its WebKit helper processes, three seconds after the window appears. A sample that misses a process is rejected.
-- The Mac was in normal use (load average 7.7–14.1 for the launches, 8.1–17.2 for the builds).
+- The Mac was in normal use (load average 5.2–16.6).
 
 ### Architectural Comparison: Bezel vs. Tauri 2, Electron & egui
 
@@ -149,7 +149,7 @@ How it was measured:
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
 
-## Platform Status & Honest Scope (v0.4.7)
+## Platform Status & Honest Scope (v0.4.8)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.8 - 2026-12-23
+
+- Rebuilt on Clack 0.6.0, which apps you build now need too.
+- Smaller and quicker to build: the starter app is 278 KB instead of 326 KB, and
+  its first build takes 2.0 seconds instead of 3.4 on the same Mac.
+
 ## 0.4.7 - 2026-12-22
 
 - **On macOS the window opens before the page has loaded**, in the page's own

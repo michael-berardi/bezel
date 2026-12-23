@@ -4,27 +4,27 @@ Bezel turns a web page and a little code in [Clack](https://github.com/michael-b
 
 [Website](https://paretocybernetics.com/projects/bezel/) · [Guide](docs/guide.md) · [Releases](https://github.com/michael-berardi/bezel/releases) · [Changelog](CHANGELOG.md)
 
-Your app uses the web view that is already part of the system, so there is no browser to ship with it. The starter app is one program of about 330 KB. Its first build takes seconds instead of minutes, and its window is on screen in about half the time of the same app in Tauri 2. [Good Night](https://github.com/michael-berardi/goodnight) and [Skribi](https://github.com/michael-berardi/skribi) are built with Bezel.
+Your app uses the web view that is already part of the system, so there is no browser to ship with it. The starter app is one program of about 280 KB. Its first build takes seconds instead of minutes, and its window is on screen in about half the time of the same app in Tauri 2. [Good Night](https://github.com/michael-berardi/goodnight) and [Skribi](https://github.com/michael-berardi/skribi) are built with Bezel.
 
 ## Compared with Tauri 2
 
 Both apps show the same page and were built from their official starters on the same Mac.
 
-| | Bezel 0.4.7 | Tauri 2.13.1 |
+| | Bezel 0.4.8 | Tauri 2.13.1 |
 |---|---:|---:|
-| Window on screen | 90 ms | 173 ms |
-| First text on the page | 296 ms | 263 ms |
-| First build | 3.4 s | 109 s |
-| Build after a change | 2.1 s | 49.5 s |
-| Program size | 326 KB | 4.0 MB |
+| Window on screen | 88 ms | 167 ms |
+| First text on the page | 253 ms | 260 ms |
+| First build | 2.0 s | 83 s |
+| Build after a change | 1.8 s | 45.8 s |
+| Program size | 278 KB | 4.0 MB |
 | Build files left in the project | none | 992 MB |
-| Memory | 74.3 MB | 74.8 MB |
+| Memory | 74.4 MB | 74.7 MB |
 
-Measured on one Apple silicon Mac on December 22, 2026. The build rows are from Bezel 0.4.6, earlier that day. Bezel opens the window first, in the color of your page, and the text follows. The small difference in first text is within the noise. [Method and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
+Measured on one Apple silicon Mac on December 23, 2026. Bezel opens the window first, in the color of your page, and the text follows. The small difference in first text is within the noise. [Method and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
 
 ## Install
 
-You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.5.3 or newer, with `~/.local/bin` on your PATH.
+You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.6.0 or newer, with `~/.local/bin` on your PATH.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git
