@@ -157,6 +157,10 @@ bad:
 }
 
 extern ClackString bezel_clack_ipc_dispatch(ClackString, ClackString);
+#ifdef BEZEL_UPDATE_NOTICE
+static ClackString member(const char *json, const char *key);
+#include "bezel_update.h"
+#endif
 static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     (void)ctx;
     if (mirror) {
@@ -179,6 +183,10 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
             return bezel_ipc_error(denial);
         }
     }
+#ifdef BEZEL_UPDATE_NOTICE
+    int update = update_command(cmd);
+    if (update) return update > 0 ? NULL : bezel_ipc_error("no update notice to act on");
+#endif
 #ifdef BEZEL_HAS_APP_PLUGIN
     /* The platform has already validated the payload and dispatches built-ins
      * separately. Ungranted native commands fall through to the default deny. */
@@ -262,6 +270,15 @@ static int64_t mirror_run(BezelWindowConfig *cfg, ClackString eval, ClackString 
     return code;
 }
 
+/* The [updates] section of an app's bezel.toml. */
+void bezel_bridge_set_updates(ClackString name, ClackString repo, ClackString version) {
+#ifdef BEZEL_UPDATE_NOTICE
+    update_setup(name.data, repo.data, version.data);
+#else
+    (void)name; (void)repo; (void)version;
+#endif
+}
+
 int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
                          ClackString eval, ClackString shot, int64_t timeout) {
     BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
@@ -283,6 +300,9 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
 #endif
     bezel_set_ipc_handler(on_ipc, NULL);
     if (mirror) return mirror_run(&cfg, eval, shot, timeout);
+#ifdef BEZEL_UPDATE_NOTICE
+    if (!cfg.headless) update_start();
+#endif
     return bezel_run(&cfg, NULL, eval.len ? eval.data : NULL,
                      shot.len ? shot.data : NULL, (int)timeout);
 }

@@ -5,7 +5,8 @@ The `bezel` command tells you when a newer release exists and installs it with
 one command. Automatic installs stay off until you turn them on.
 
 **Apps you build with Bezel do not contain the updater.** It is only in the
-`bezel` command.
+`bezel` command. An app can ask for a [notice](#a-notice-in-your-app) that
+tells its users about a new release; it downloads and installs nothing.
 
 ## The daily check
 
@@ -108,3 +109,39 @@ A switch in a settings file that `bezel` cannot read counts as off.
 
 For testing, `BEZEL_UPDATE_API` and `BEZEL_RELEASE_BASE` replace the release
 record and the download location. They accept only local `file://` addresses.
+
+## A notice in your app
+
+Add this to `bezel.toml`, with the public GitHub repository that holds your
+releases, and build:
+
+```toml
+[updates]
+repo = "owner/name"
+```
+
+Your releases need `x.y.z` tags, such as `v1.2.3`, and `[app] version` must say
+which one the build is.
+
+- A couple of seconds after the window opens, native code asks for the latest
+  release, at most once in 24 hours. It is one anonymous request to
+  `https://api.github.com/repos/owner/name/releases/latest` with the User-Agent
+  `bezel-update-check`, made by the system's `/usr/bin/curl` with a 4 second
+  limit. Your page gets no network access.
+- A newer stable release shows one line at the bottom of the window: **Open
+  release page**, **Later** (not again for a day) and **Skip** (not again until a
+  newer release).
+- Nothing is downloaded or installed.
+- Never in a mirror or a headless run, under `CI` or a coding agent, or with
+  `BEZEL_NO_UPDATE_CHECK` or `<APP NAME>_NO_UPDATE_CHECK` set (for "Good Night",
+  `GOOD_NIGHT_NO_UPDATE_CHECK`).
+- On macOS the app menu has **Check for Updates Automatically**, on by default.
+  Linux has no such menu item. Windows builds show no notice yet.
+
+Two small files, both readable only by their owner, for an app called
+"Good Night" on macOS:
+
+- `~/Library/Caches/good-night/update.json`: when it last asked, what it found,
+  what you skipped and why the last check failed.
+- `~/Library/Application Support/good-night/updates-off`: there only while the
+  menu item is off.

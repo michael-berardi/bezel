@@ -54,6 +54,14 @@ style, and blocks `eval` and remote network loads. Change it with
 **Headless runs are sealed.** No dialogs, no tray, no external browser, and a
 non-persistent data store on macOS and Linux.
 
+## The update notice
+
+Only apps with `[updates]` in `bezel.toml` have it. The request is made in native
+code over HTTPS by `/usr/bin/curl`; the page's Content-Security-Policy is not
+relaxed. From the reply only a tag of the form `x.y.z` is used, and the link it
+opens is built from your own `repo` setting, never taken from the reply. The
+page can use the three buttons only while the notice is up.
+
 ## Known limits
 
 - Linux: the WebKitGTK 4.x API does not say which frame sent a script message,

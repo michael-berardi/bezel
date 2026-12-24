@@ -11,6 +11,7 @@ mod update;
 #[axiom] extern "C" fn bezel_bridge_eval_js(s: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_quit(code: i64);
 #[axiom] extern "C" fn bezel_bridge_option(arg: String, value: String) -> i64;
+#[axiom] extern "C" fn bezel_bridge_set_updates(name: String, repo: String, version: String);
 #[axiom] extern "C" fn bezel_bridge_run(title: String, width: i64, height: i64, flags: i64, eval: String, shot: String, timeout: i64) -> i64;
 #[axiom] extern "C" fn bezel_grants() -> i64;
 #[axiom] extern "C" fn bezel_roots() -> String;
@@ -24,7 +25,7 @@ mod update;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
 
-fn version() -> String { "0.4.9" }
+fn version() -> String { "0.5.0" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
@@ -140,6 +141,7 @@ struct App {
     name: String, version: String, title: String, width: i64, height: i64,
     flags: i64, csp: String, mask: i64, caps: String, roots: String, root_list: String,
     native_commands: String, sources: Vec<String>, frameworks: String, libs: String,
+    updates: String,
     error: String
 }
 
@@ -152,6 +154,16 @@ fn valid_name(name: String, extra: String) -> bool {
         i += 1;
     }
     name != ""
+}
+
+// "owner/name" of a GitHub repository, safe to put in a URL.
+fn github_repo(repo: String) -> bool {
+    let mut parts = 0;
+    for part in repo.split("/") {
+        if part == "." || part == ".." || !valid_name(part.clone(), ".") { return false; }
+        parts += 1;
+    }
+    parts == 2 && repo.len() <= 140
 }
 
 // Restricted TOML grammar: sections, double-quoted strings, booleans,
@@ -173,7 +185,7 @@ fn strip_comment(line: String) -> String {
 fn parse_config(source: String) -> App {
     let mut app = App { name: "", version: "0.1.0", title: "", width: 1024, height: 720,
         flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]",
-        native_commands: "", sources: Vec::new(), frameworks: "", libs: "", error: "" };
+        native_commands: "", sources: Vec::new(), frameworks: "", libs: "", updates: "", error: "" };
     let mut section = String::new();
     let mut seen = String::new();
     let mut sections = String::new();
@@ -181,7 +193,7 @@ fn parse_config(source: String) -> App {
     for entry in source.lines() {
         let line = pending.clone() + strip_comment(entry);
         if line == "" { continue; }
-        if line == "[app]" || line == "[window]" || line == "[security]" || line == "[capabilities]" || line == "[native]" {
+        if line == "[app]" || line == "[window]" || line == "[security]" || line == "[capabilities]" || line == "[native]" || line == "[updates]" {
             if sections.contains(line.clone()) { app.error = "duplicate section: " + line; return app; }
             sections.push_str(line.clone());
             section = line;
@@ -215,6 +227,10 @@ fn parse_config(source: String) -> App {
             if key == "version" { app.version = text; }
             if key == "title" { app.title = text; }
             if key == "csp" { app.csp = text; }
+        } else if field == "[updates]repo" {
+            let repo = v.as_str().unwrap_or("");
+            if !github_repo(repo.clone()) { app.error = "expected repo = \"owner/name\""; return app; }
+            app.updates = repo;
         } else if field == "[window]width" || field == "[window]height" {
             let size = raw.parse_i64().unwrap_or(0);
             if size < 1 || size > 16384 { app.error = "invalid window size"; return app; }
@@ -354,6 +370,7 @@ fn stage_sources(home: String, tmp: String) -> bool {
     files.push("clack.toml");
     files.push("src/main.cl");
     files.push("platform/bezel_platform.h");
+    files.push("platform/bezel_update.h");
     files.push(backend);
     for file in files {
         let src = join(home.clone(), file.clone());
@@ -369,13 +386,16 @@ fn stage_sources(home: String, tmp: String) -> bool {
 // Give each translation unit a private, generated filename. App paths never
 // enter TOML or overwrite the staged SDK, even with matching basenames.
 fn stage_native(root: String, tmp: String, app: App) -> String {
-    if app.sources.len() == 0 && app.frameworks == "" && app.libs == "" { return ""; }
+    if app.sources.len() == 0 && app.frameworks == "" && app.libs == "" && app.updates == "" { return ""; }
     let file = join(tmp.clone(), "clack.toml");
     let mut project = std::fs::read_to_string(file.clone()).unwrap_or("");
     if project == "" { return "cannot read SDK clack.toml"; }
     if !project.contains("\nc_sources = [") || !project.contains("\nlink_libs = [") ||
        !project.contains("\nc_flags = [") || !project.contains("\nmacos_frameworks = [") {
         return "incompatible Bezel SDK: missing native build settings";
+    }
+    if app.updates != "" {
+        project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_UPDATE_NOTICE=1\", ");
     }
     let mut units = String::new();
     let mut index: usize = 0;
@@ -537,6 +557,7 @@ fn cli(args: Vec<String>) -> i32 {
     let info = metadata(app.clone());
     unsafe { bezel_bridge_set_capabilities(app.mask, root.clone(), app.roots.clone(), info.clone(), app.native_commands.clone()); }
     if embedded {
+        if app.updates != "" { unsafe { bezel_bridge_set_updates(app.name.clone(), app.updates.clone(), app.version.clone()); } }
         if args.len() == 2 && args[1] == "--manifest" { println!("{}", unsafe { bezel_embedded_manifest() }); return 0; }
         if unsafe { bezel_load_embedded() } != 0 { return fail("cannot register embedded assets"); }
         return run_options(app, args, 1);
@@ -630,6 +651,18 @@ fn malformed_policies_fail_closed() {
     assert!(parse_config(base.clone() + "capabilities=[]\ncapabilities=[\"ping\"]").error != "");
     assert!(parse_config(base.clone() + "capabilities=[]\n[capabilities]\nallow=[\"fs:write\"]").error != "");
     assert!(parse_config(base + "unknown=42").error != "");
+}
+
+#[test]
+fn update_notice_repository() {
+    let base: String = "[app]\nname=\"Up\"\n[updates]\n";
+    let app = parse_config(base.clone() + "repo=\"some-one/an.app_2\"");
+    assert_eq!(app.error, "");
+    assert_eq!(app.updates, "some-one/an.app_2");
+    for bad in ["\"one\"", "\"a/b/c\"", "\"a/..\"", "\"a b/c\"", "\"a/c?x=1\"", "\"\"", "true"] {
+        assert!(parse_config(base.clone() + "repo=" + bad).error != "");
+    }
+    assert!(parse_config(base + "feed=\"a/b\"").error != "");
 }
 
 #[test]

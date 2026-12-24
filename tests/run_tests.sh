@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.4.9'
-grep -qx '#define BEZEL_VERSION "0.4.9"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.5.0'
+grep -qx '#define BEZEL_VERSION "0.5.0"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.4.9' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.5.0' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -52,6 +52,7 @@ for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
 PY
 CLACK=/nonexistent/clack "$B" doctor --json | grep -q '"clack":"not found"' || fail 'doctor must report a missing compiler'
 echo 'PASS native CLI, doctor, scaffold, recursive binary manifest'
+tests/update_notice.sh
 
 payload='{"n":21}'
 expected='{"pong":true,"echo":{"n":21}}'

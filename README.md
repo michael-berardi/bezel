@@ -49,6 +49,7 @@ The first command makes a folder with a web page and a settings file. The second
 - **You decide what a page can do.** Bezel's commands for files, the clipboard and dialogs are off until you list them in the settings file. [Permissions](docs/guide.md#example-bezeltoml)
 - **Keeps everything inside.** Your page is stored in the program itself. Bezel opens no local web server.
 - **Runs without a window.** Scripts and coding agents can open the app in the background, run a line of JavaScript and save a screenshot.
+- **Can tell your users about a new version.** Two lines in the settings file add a daily check and a line with a link to the release. [Update notice](docs/updates.md#a-notice-in-your-app)
 - **Has a safe copy for testing.** The mirror is a hidden copy of your app that blocks commands that change files or the clipboard. Try new styles or code there first. [Mirror](docs/guide.md#mirror-a-disposable-effect-denied-twin)
 
 Try the hidden copy on your new app:
@@ -63,7 +64,7 @@ The mirror is not a sandbox, and native code you add to your app can still make 
 
 ## Privacy
 
-- Bezel has no telemetry and adds no network connections to the apps you build.
+- Bezel has no telemetry. An app you build makes no network connection unless you switch on its daily [update notice](docs/updates.md#a-notice-in-your-app).
 - In a terminal, the `bezel` command checks for a new version at most once a day. Run `bezel update --notify off` to stop it.
 - [PRIVACY.md](PRIVACY.md) has the details.
 

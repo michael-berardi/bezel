@@ -304,6 +304,11 @@ static void BZApplyTray(NSString *title, NSString *tip)
     [(Class)NSClassFromString(@"CATransaction") flush];
 }
 
+#ifdef BEZEL_UPDATE_NOTICE
+int bezel_update_setting(void); /* platform/bezel_update.h */
+void bezel_update_set(int on);
+#endif
+
 /* ---- menu -------------------------------------------------------------- */
 
 static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
@@ -322,6 +327,16 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
 
     BZItem(app, [@"About " stringByAppendingString:_appName],
            @selector(orderFrontStandardAboutPanel:), @"");
+#ifdef BEZEL_UPDATE_NOTICE
+    /* The setting of the update notice; it starts to count at the next launch. */
+    int updates = bezel_update_setting();
+    if (updates >= 0) {
+        item = BZItem(app, @"Check for Updates Automatically",
+                      @selector(toggleUpdateCheck:), @"");
+        item.target = self;
+        item.state = updates ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+#endif
     [app addItem:[NSMenuItem separatorItem]];
     BZItem(app, [@"Hide " stringByAppendingString:_appName],
            @selector(hide:), @"h");
@@ -358,6 +373,15 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
     NSApp.windowsMenu = win;
 }
 
+#ifdef BEZEL_UPDATE_NOTICE
+- (void)toggleUpdateCheck:(NSMenuItem *)sender
+{
+    bezel_update_set(!bezel_update_setting());
+    sender.state = bezel_update_setting() ? NSControlStateValueOn
+                                          : NSControlStateValueOff;
+}
+
+#endif
 - (void)reloadPage:(id)sender
 {
     [_webView reload];

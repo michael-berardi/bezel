@@ -5,8 +5,11 @@ Bezel is a [Pareto Cybernetics](https://paretocybernetics.com) project.
 Bezel collects nothing. It has no telemetry, no analytics and no crash
 reporting, and it opens no listening port.
 
-Bezel adds no network connection and no update check to the apps you build with
-it. What an app's own code contacts is up to the app.
+Bezel adds no network connection to the apps you build with it, unless the app
+asks for the update notice with `[updates]` in `bezel.toml`. Such an app asks
+GitHub for its latest release at most once a day, anonymously; see
+[docs/updates.md](docs/updates.md#a-notice-in-your-app). What an app's own code
+contacts is up to the app.
 
 ## The update check in the `bezel` command
 

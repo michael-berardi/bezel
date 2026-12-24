@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.5.0 - 2026-12-24
+
+- **Apps can tell their users about a new version.** `[updates] repo = "owner/name"` in `bezel.toml` adds an opt-out
+  notice on macOS and Linux: at most one anonymous request a day in native code, one line in the window with Open
+  release page, Later and Skip, and on macOS a menu item to switch it off. Nothing is downloaded or installed.
+  See [docs/updates.md](docs/updates.md#a-notice-in-your-app).
+- It adds 18 KB to an app that asks for it, and 96 bytes to one that does not.
+
 ## 0.4.9 - 2026-12-23
 
 - Rebuilt on Clack 0.6.2, which apps you build now need too. Decimal numbers in them are rounded after each step again,

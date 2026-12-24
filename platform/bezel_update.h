@@ -1,0 +1,372 @@
+/* SPDX-License-Identifier: Apache-2.0
+ * The update notice of an app with [updates] in bezel.toml. Included only by
+ * platform/bezel_clack_bridge.c. At most one anonymous request a day for the
+ * latest release on GitHub; the page gets no network access, only a line it
+ * can dismiss. Nothing here downloads or installs anything.
+ * Windows: not implemented yet, so a Windows build shows no notice. */
+#ifndef BEZEL_UPDATE_H
+#define BEZEL_UPDATE_H
+
+#ifdef _WIN32
+static void update_setup(const char *name, const char *repo, const char *version) { (void)name; (void)repo; (void)version; }
+static void update_start(void) {}
+static int update_command(const char *cmd) { (void)cmd; return 0; }
+int bezel_update_setting(void) { return -1; }
+void bezel_update_set(int on) { (void)on; }
+#else
+#include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
+
+extern char **environ;
+
+#define UPDATE_DAY 86400
+
+static struct {
+    char name[128], repo[200], version[32];
+    char cache[1100], off[1100]; /* the check's result; the "no" of the setting */
+    char latest[32];             /* what the notice on screen names */
+    pthread_mutex_t lock;
+} up = { .lock = PTHREAD_MUTEX_INITIALIZER };
+
+typedef struct { long long checked, shown; char latest[32], skipped[32], error[200]; } UpdateState;
+
+/* x.y.z as one number; -1 for anything else, prereleases included. */
+static long long update_key(const char *v) {
+    long long key = 0;
+    for (int part = 0; part < 3; ++part) {
+        long long n = 0;
+        int digits = 0;
+        const char *start = v;
+        for (; *v >= '0' && *v <= '9' && digits < 6; ++v, ++digits) n = n * 10 + (*v - '0');
+        if (!digits || digits > 5 || (digits > 1 && *start == '0')) return -1;
+        if (*v != (part < 2 ? '.' : '\0')) return -1;
+        if (part < 2) ++v;
+        key = key * 100000 + n;
+    }
+    return key;
+}
+
+/* A folder per app, named after it: "Good Night" is good-night. */
+static void update_folder(char *out, size_t size, const char *variable, const char *mac,
+                          const char *other, const char *file) {
+    char slug[128];
+    size_t n = 0;
+    for (const char *p = up.name; *p && n < sizeof slug - 1; ++p) {
+        unsigned char c = (unsigned char)*p;
+        if (c >= 'A' && c <= 'Z') slug[n++] = (char)(c + 32);
+        else if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c >= 128) slug[n++] = (char)c;
+        else if (n && slug[n - 1] != '-') slug[n++] = '-';
+    }
+    slug[n] = '\0';
+    const char *base = getenv(variable), *home = getenv("HOME");
+#ifdef __APPLE__
+    const char *under = mac;
+    (void)other;
+#else
+    const char *under = other;
+    (void)mac;
+#endif
+    int len = -1;
+    if (base && base[0] == '/') len = snprintf(out, size, "%s/%s/%s", base, slug, file);
+    else if (home && home[0] == '/') len = snprintf(out, size, "%s/%s/%s/%s", home, under, slug, file);
+    if (!n || len < 0 || (size_t)len >= size) out[0] = '\0';
+}
+
+static void update_setup(const char *name, const char *repo, const char *version) {
+    snprintf(up.name, sizeof up.name, "%s", name);
+    snprintf(up.repo, sizeof up.repo, "%s", repo);
+    snprintf(up.version, sizeof up.version, "%s", version);
+    update_folder(up.cache, sizeof up.cache, "XDG_CACHE_HOME", "Library/Caches", ".cache", "update.json");
+    update_folder(up.off, sizeof up.off, "XDG_CONFIG_HOME", "Library/Application Support", ".config", "updates-off");
+}
+
+/* Off by environment (BEZEL_ or <APP>_NO_UPDATE_CHECK) or under CI and agents. */
+static int update_env_off(void) {
+    static const char *const names[] = { "BEZEL_NO_UPDATE_CHECK", "CI", "CLAUDECODE",
+                                         "CODEX_SANDBOX", "GEMINI_CLI", "AI_AGENT" };
+    for (size_t i = 0; i < sizeof names / sizeof *names; ++i) {
+        const char *v = getenv(names[i]);
+        if (v && *v) return 1;
+    }
+    char own[160];
+    size_t n = 0;
+    for (const char *p = up.name; *p && n < 128; ++p) {
+        char c = *p;
+        if (c >= 'a' && c <= 'z') c = (char)(c - 32);
+        own[n++] = (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ? c : '_';
+    }
+    snprintf(own + n, sizeof own - n, "_NO_UPDATE_CHECK");
+    const char *v = getenv(own);
+    return v && *v;
+}
+
+/* The menu's switch: 1 on, 0 off, -1 when this app has no update notice. */
+int bezel_update_setting(void) {
+    if (!up.repo[0] || !up.off[0]) return -1;
+    return access(up.off, F_OK) ? 1 : 0;
+}
+
+static void update_parents(const char *path) {
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s", path);
+    for (char *p = dir + 1; *p; ++p)
+        if (*p == '/') { *p = '\0'; mkdir(dir, 0700); *p = '/'; }
+}
+
+/* Whole file or nothing, readable only by its owner. */
+static int update_write(const char *path, const char *text) {
+    char tmp[1120];
+    if (!path[0]) return -1;
+    update_parents(path);
+    snprintf(tmp, sizeof tmp, "%s.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0) return -1;
+    size_t len = strlen(text);
+    int bad = write(fd, text, len) != (ssize_t)len;
+    bad |= close(fd) != 0;
+    if (!bad) bad = rename(tmp, path) != 0;
+    if (bad) unlink(tmp);
+    return bad ? -1 : 0;
+}
+
+void bezel_update_set(int on) {
+    if (!up.off[0]) return;
+    if (on) {
+        unlink(up.off);
+        return;
+    }
+    if (update_write(up.off, "")) fprintf(stderr, "bezel: cannot save the update setting: %s\n", strerror(errno));
+    bezel_eval_js("document.getElementById('bezel-update')?.remove();");
+}
+
+/* A string member of a JSON object, or "". */
+static void update_text(ClackJson *root, const char *key, char *out, size_t size) {
+    ClackString name = str(key);
+    ClackJson *value = clack_json_object_get(root, name);
+    out[0] = '\0';
+    if (value) {
+        ClackString json = clack_json_stringify(value);
+        size_t n = 0;
+        /* Plain strings only: anything with an escape is not a value we use. */
+        if (json.len >= 2 && json.data[0] == '"' && !memchr(json.data, '\\', json.len)) {
+            n = json.len - 2 < size - 1 ? json.len - 2 : size - 1;
+            memcpy(out, json.data + 1, n);
+        }
+        out[n] = '\0';
+        clack_str_drop(&json);
+    }
+    clack_str_drop(&name);
+}
+
+static ClackJson *update_parse(const char *text) {
+    ClackString source = str(text), error = clack_str_new();
+    ClackJson *root = clack_json_parse(source, &error);
+    clack_str_drop(&source);
+    clack_str_drop(&error);
+    return root;
+}
+
+static UpdateState update_load(void) {
+    UpdateState s = { 0 };
+    char body[1024], number[32];
+    FILE *f = up.cache[0] ? fopen(up.cache, "rb") : NULL;
+    if (!f) return s;
+    body[fread(body, 1, sizeof body - 1, f)] = '\0';
+    fclose(f);
+    ClackJson *root = update_parse(body);
+    if (!root) return s;
+    update_text(root, "checked", number, sizeof number);
+    s.checked = atoll(number);
+    update_text(root, "shown", number, sizeof number);
+    s.shown = atoll(number);
+    update_text(root, "latest", s.latest, sizeof s.latest);
+    update_text(root, "skipped", s.skipped, sizeof s.skipped);
+    update_text(root, "error", s.error, sizeof s.error);
+    clack_json_free(root);
+    return s;
+}
+
+static int update_save(UpdateState s) {
+    char body[512];
+    /* The three texts are versions or a fixed cause: nothing to escape. */
+    snprintf(body, sizeof body,
+             "{\"checked\":\"%lld\",\"shown\":\"%lld\",\"latest\":\"%s\",\"skipped\":\"%s\",\"error\":\"%s\"}\n",
+             s.checked, s.shown, s.latest, s.skipped, s.error);
+    return update_write(up.cache, body);
+}
+
+/* One GET with the system's curl: no cookies, no ~/.curlrc, 4 seconds. */
+static int update_fetch(const char *url, const char *protocol, char *body, size_t size) {
+    int fd[2];
+    pid_t pid;
+    if (pipe(fd)) return -1;
+    fcntl(fd[0], F_SETFD, FD_CLOEXEC);
+    fcntl(fd[1], F_SETFD, FD_CLOEXEC);
+    char *const argv[] = { "curl", "--disable", "--silent", "--fail", "--max-time", "4",
+        "--max-filesize", "1000000", "--user-agent", "bezel-update-check",
+        "--proto", (char *)protocol, "--", (char *)url, NULL };
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    posix_spawn_file_actions_adddup2(&actions, fd[1], 1);
+    int failed = posix_spawn(&pid, "/usr/bin/curl", &actions, NULL, argv, environ);
+    posix_spawn_file_actions_destroy(&actions);
+    close(fd[1]);
+    size_t used = 0;
+    char spill[4096];
+    while (!failed) {
+        int room = used + 1 < size;
+        ssize_t n = read(fd[0], room ? body + used : spill, room ? size - 1 - used : sizeof spill);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) break;
+        if (room) used += (size_t)n;
+    }
+    body[used] = '\0';
+    close(fd[0]);
+    if (failed) return -1;
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR) return -1;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+
+/* Asks at most once a day, then says whether a notice is due: a newer stable
+ * release, not skipped, and not shown in the last day. */
+static int update_check(const char *url, const char *protocol, long long now, char *latest, size_t size) {
+    UpdateState s = update_load();
+    if (now - s.checked >= UPDATE_DAY || now < s.checked) {
+        /* Claim the day before asking, so a quit or a crash cannot repeat it.
+         * No cache, no request. */
+        s.checked = now;
+        snprintf(s.error, sizeof s.error, "the check did not finish");
+        if (update_save(s)) return 0;
+        static char body[262144];
+        int code = update_fetch(url, protocol, body, sizeof body);
+        s = update_load();
+        s.error[0] = '\0';
+        ClackJson *root = code ? NULL : update_parse(body);
+        if (code) snprintf(s.error, sizeof s.error, "curl exit %d", code);
+        else if (!root) snprintf(s.error, sizeof s.error, "the release record is not JSON");
+        else {
+            char tag[32];
+            update_text(root, "tag_name", tag, sizeof tag);
+            const char *v = tag[0] == 'v' ? tag + 1 : tag;
+            ClackString draft = member(body, "draft"), pre = member(body, "prerelease");
+            if (strcmp(draft.data, "true") && strcmp(pre.data, "true") && update_key(v) >= 0)
+                snprintf(s.latest, sizeof s.latest, "%s", v);
+            else
+                snprintf(s.error, sizeof s.error, "no stable release in the record");
+            clack_str_drop(&draft);
+            clack_str_drop(&pre);
+            clack_json_free(root);
+        }
+        if (update_save(s)) return 0;
+    }
+    if (update_key(s.latest) < 0 || update_key(s.latest) <= update_key(up.version)) return 0;
+    if (!strcmp(s.latest, s.skipped)) return 0;
+    if (s.shown && now >= s.shown && now - s.shown < UPDATE_DAY) return 0;
+    snprintf(latest, size, "%s", s.latest);
+    return 1;
+}
+
+/* The line at the bottom of the window. Names are JSON strings, and styles go
+ * through the CSSOM, which the page's Content-Security-Policy allows. */
+static ClackString update_script(const char *latest) {
+    char line[256];
+    snprintf(line, sizeof line, "%s %s is available. You have %s.", up.name, latest, up.version);
+    ClackString raw = str(line), quoted = bezel_quote(raw);
+    ClackString js = str("(()=>{if(document.getElementById('bezel-update'))return;"
+        "const e=(t,c)=>{const n=document.createElement(t);n.style.cssText=c;return n};"
+        "const bar=e('div','position:fixed;left:0;right:0;bottom:0;z-index:2147483647;display:flex;flex-wrap:wrap;"
+        "gap:8px;align-items:center;justify-content:flex-end;padding:8px 12px;box-sizing:border-box;"
+        "color-scheme:light dark;background:Canvas;color:CanvasText;border-top:1px solid GrayText;"
+        "font:13px/1.4 system-ui,sans-serif;letter-spacing:normal;text-transform:none;text-align:left');"
+        "bar.id='bezel-update';bar.setAttribute('role','status');"
+        "const text=e('span','flex:1 1 200px;margin:0');text.textContent=");
+    clack_str_push_str(&js, quoted);
+    clack_str_push_cstr(&js, ";bar.append(text);"
+        "for(const [label,what] of [['Open release page','open'],['Later','later'],['Skip','skip']]){"
+        "const b=e('button','font:inherit;margin:0;padding:3px 10px;width:auto;height:auto;border:1px solid GrayText;"
+        "border-radius:6px;background:ButtonFace;color:ButtonText;cursor:pointer');"
+        "b.type='button';b.textContent=label;"
+        "b.onclick=()=>{bar.remove();window.bezel.invoke('bezel-update:'+what).catch(console.warn)};bar.append(b)}"
+        "document.body.append(bar)})();");
+    clack_str_drop(&raw);
+    clack_str_drop(&quoted);
+    return js;
+}
+
+static void update_open(const char *url) {
+#ifdef BEZEL_UPDATE_OPEN /* tests */
+    BEZEL_UPDATE_OPEN(url);
+#else
+#ifdef __APPLE__
+    const char *program = "/usr/bin/open";
+#else
+    const char *program = "/usr/bin/xdg-open";
+#endif
+    char *const argv[] = { (char *)program, (char *)url, NULL };
+    pid_t pid;
+    int status;
+    if (posix_spawn(&pid, program, NULL, NULL, argv, environ) ||
+        waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
+        fprintf(stderr, "bezel: could not open %s\n", url);
+#endif
+}
+
+/* The three buttons. Only while a notice is up, so a page cannot use them
+ * to open anything by itself at another time. */
+static int update_command(const char *cmd) {
+    if (strncmp(cmd, "bezel-update:", 13)) return 0;
+    const char *what = cmd + 13;
+    pthread_mutex_lock(&up.lock);
+    int done = 0;
+    if (up.latest[0]) {
+        if (!strcmp(what, "open")) {
+            char url[320];
+            snprintf(url, sizeof url, "https://github.com/%s/releases/tag/v%s", up.repo, up.latest);
+            update_open(url);
+            done = 1;
+        } else if (!strcmp(what, "skip")) {
+            UpdateState s = update_load();
+            snprintf(s.skipped, sizeof s.skipped, "%s", up.latest);
+            done = !update_save(s);
+        } else {
+            done = !strcmp(what, "later"); /* "shown" already waits a day */
+        }
+        if (done) up.latest[0] = '\0';
+    }
+    pthread_mutex_unlock(&up.lock);
+    return done ? 1 : -1;
+}
+
+static void *update_run(void *unused) {
+    (void)unused;
+    char url[320], latest[32];
+    snprintf(url, sizeof url, "https://api.github.com/repos/%s/releases/latest", up.repo);
+    sleep(2); /* never in the way of the launch */
+    if (!update_check(url, "=https", (long long)time(NULL), latest, sizeof latest)) return NULL;
+    pthread_mutex_lock(&up.lock);
+    snprintf(up.latest, sizeof up.latest, "%s", latest);
+    pthread_mutex_unlock(&up.lock);
+    ClackString js = update_script(latest);
+    /* There is no page to take it until the window has one. */
+    for (int i = 0; i < 20 && bezel_update_setting() == 1; ++i, sleep(1)) {
+        if (bezel_eval_js(js.data)) continue;
+        UpdateState s = update_load();
+        s.shown = (long long)time(NULL);
+        update_save(s);
+        break;
+    }
+    clack_str_drop(&js);
+    return NULL;
+}
+
+/* Never for a mirror or a headless run: the caller sees to that. */
+static void update_start(void) {
+    pthread_t thread;
+    if (bezel_update_setting() != 1 || update_key(up.version) < 0 || !up.cache[0] || update_env_off()) return;
+    if (!pthread_create(&thread, NULL, update_run, NULL)) pthread_detach(thread);
+}
+#endif
+#endif
