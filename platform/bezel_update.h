@@ -140,10 +140,10 @@ void bezel_update_set(int on) {
         unlink(up.off);
         return;
     }
+    if (update_write(up.off, "")) fprintf(stderr, "bezel: cannot save the update setting: %s\n", strerror(errno));
     pthread_mutex_lock(&up.lock);
     up.latest[0] = '\0'; /* the buttons go with the line */
     pthread_mutex_unlock(&up.lock);
-    if (update_write(up.off, "")) fprintf(stderr, "bezel: cannot save the update setting: %s\n", strerror(errno));
     bezel_eval_js("document.getElementById('bezel-update')?.remove();document.documentElement.style.removeProperty('--bezel-update-height');");
 }
 
@@ -242,8 +242,6 @@ static int update_fetch(const char *url, const char *protocol, char *body, size_
 static int update_check(const char *url, const char *protocol, long long now, char *latest, size_t size) {
     UpdateState s = update_load();
     if (now - s.checked >= UPDATE_DAY || now < s.checked) {
-        /* Claim the day before asking, so a quit or a crash cannot repeat it.
-         * No cache, no request. */
         /* Two copies starting together: only the one holding the cache folder
          * asks. Locking the folder leaves no lock file behind. */
         char folder[1100];
@@ -393,7 +391,8 @@ static void *update_run(void *unused) {
     if (bezel_update_setting() != 1) return NULL;
     if (!update_check(url, "=https", (long long)time(NULL), latest, sizeof latest)) return NULL;
     pthread_mutex_lock(&up.lock);
-    snprintf(up.latest, sizeof up.latest, "%s", latest);
+    /* It may have been switched off while the request ran. */
+    if (bezel_update_setting() == 1) snprintf(up.latest, sizeof up.latest, "%s", latest);
     pthread_mutex_unlock(&up.lock);
     ClackString js = update_script(latest);
     /* There may be no page to take it yet: again until it says it has it. */
