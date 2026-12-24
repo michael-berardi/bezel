@@ -64,7 +64,7 @@ The mirror is not a sandbox, and native code you add to your app can still make 
 
 ## Privacy
 
-- Bezel has no telemetry. An app you build makes no network connection unless you switch on its daily [update notice](docs/updates.md#a-notice-in-your-app).
+- Bezel has no telemetry. It adds no network connection to an app you build unless you switch on the daily [update notice](docs/updates.md#a-notice-in-your-app).
 - In a terminal, the `bezel` command checks for a new version at most once a day. Run `bezel update --notify off` to stop it.
 - [PRIVACY.md](PRIVACY.md) has the details.
 

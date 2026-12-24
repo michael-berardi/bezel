@@ -131,6 +131,8 @@ which one the build is.
 - A newer stable release shows one line at the bottom of the window: **Open
   release page**, **Later** (not again for a day) and **Skip** (not again until a
   newer release).
+- The bar sits over the bottom of the page. While it is up `--bezel-update-height` is set on the root element: leave
+  that much room, for example `body { padding-bottom: var(--bezel-update-height, 0px) }`.
 - Nothing is downloaded or installed.
 - Never in a mirror or a headless run, under `CI` or a coding agent, or with
   `BEZEL_NO_UPDATE_CHECK` or `<APP NAME>_NO_UPDATE_CHECK` set (for "Good Night",

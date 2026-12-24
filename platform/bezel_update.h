@@ -17,6 +17,7 @@ void bezel_update_set(int on) { (void)on; }
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <sys/file.h>
 
 extern char **environ;
 
@@ -25,7 +26,8 @@ extern char **environ;
 static struct {
     char name[128], repo[200], version[32];
     char cache[1100], off[1100]; /* the check's result; the "no" of the setting */
-    char latest[32];             /* what the notice on screen names */
+    char latest[32];             /* the tag the notice on screen names */
+    int seen;                    /* the page said the line is up */
     pthread_mutex_t lock;
 } up = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
@@ -46,6 +48,8 @@ static long long update_key(const char *v) {
     }
     return key;
 }
+
+static long long update_tag_key(const char *tag) { return update_key(tag[0] == 'v' ? tag + 1 : tag); }
 
 /* A folder per app, named after it: "Good Night" is good-night. */
 static void update_folder(char *out, size_t size, const char *variable, const char *mac,
@@ -137,7 +141,7 @@ void bezel_update_set(int on) {
         return;
     }
     if (update_write(up.off, "")) fprintf(stderr, "bezel: cannot save the update setting: %s\n", strerror(errno));
-    bezel_eval_js("document.getElementById('bezel-update')?.remove();");
+    bezel_eval_js("document.getElementById('bezel-update')?.remove();document.documentElement.style.removeProperty('--bezel-update-height');");
 }
 
 /* A string member of a JSON object, or "". */
@@ -239,9 +243,16 @@ static int update_check(const char *url, const char *protocol, long long now, ch
          * No cache, no request. */
         s.checked = now;
         snprintf(s.error, sizeof s.error, "the check did not finish");
-        if (update_save(s)) return 0;
+        /* Two copies starting together: only the one holding the lock asks. */
+        char claim[1120];
+        snprintf(claim, sizeof claim, "%s.lock", up.cache);
+        update_parents(claim);
+        int lock = open(claim, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
+        if (lock < 0) return 0;
+        if (flock(lock, LOCK_EX | LOCK_NB) || update_save(s)) { close(lock); return 0; }
         static char body[262144];
         int code = update_fetch(url, protocol, body, sizeof body);
+        pthread_mutex_lock(&up.lock);
         s = update_load();
         s.error[0] = '\0';
         ClackJson *root = code ? NULL : update_parse(body);
@@ -250,19 +261,21 @@ static int update_check(const char *url, const char *protocol, long long now, ch
         else {
             char tag[32];
             update_text(root, "tag_name", tag, sizeof tag);
-            const char *v = tag[0] == 'v' ? tag + 1 : tag;
             ClackString draft = member(body, "draft"), pre = member(body, "prerelease");
-            if (strcmp(draft.data, "true") && strcmp(pre.data, "true") && update_key(v) >= 0)
-                snprintf(s.latest, sizeof s.latest, "%s", v);
+            if (strcmp(draft.data, "true") && strcmp(pre.data, "true") && update_tag_key(tag) >= 0)
+                snprintf(s.latest, sizeof s.latest, "%s", tag);
             else
                 snprintf(s.error, sizeof s.error, "no stable release in the record");
             clack_str_drop(&draft);
             clack_str_drop(&pre);
             clack_json_free(root);
         }
-        if (update_save(s)) return 0;
+        int failed = update_save(s);
+        pthread_mutex_unlock(&up.lock);
+        close(lock);
+        if (failed) return 0;
     }
-    if (update_key(s.latest) < 0 || update_key(s.latest) <= update_key(up.version)) return 0;
+    if (update_tag_key(s.latest) < 0 || update_tag_key(s.latest) <= update_key(up.version)) return 0;
     if (!strcmp(s.latest, s.skipped)) return 0;
     if (s.shown && now >= s.shown && now - s.shown < UPDATE_DAY) return 0;
     snprintf(latest, size, "%s", s.latest);
@@ -273,9 +286,11 @@ static int update_check(const char *url, const char *protocol, long long now, ch
  * through the CSSOM, which the page's Content-Security-Policy allows. */
 static ClackString update_script(const char *latest) {
     char line[256];
-    snprintf(line, sizeof line, "%s %s is available. You have %s.", up.name, latest, up.version);
+    snprintf(line, sizeof line, "%s %s is available. You have %s.", up.name, latest + (latest[0] == 'v'), up.version);
     ClackString raw = str(line), quoted = bezel_quote(raw);
-    ClackString js = str("(()=>{if(document.getElementById('bezel-update'))return;"
+    ClackString js = str("(()=>{const say=w=>window.bezel.invoke('bezel-update:'+w).catch(console.warn);"
+        "const room=document.documentElement.style;"
+        "if(document.getElementById('bezel-update')){say('shown');return}"
         "const e=(t,c)=>{const n=document.createElement(t);n.style.cssText=c;return n};"
         "const bar=e('div','position:fixed;left:0;right:0;bottom:0;z-index:2147483647;display:flex;flex-wrap:wrap;"
         "gap:8px;align-items:center;justify-content:flex-end;padding:8px 12px;box-sizing:border-box;"
@@ -289,11 +304,21 @@ static ClackString update_script(const char *latest) {
         "const b=e('button','font:inherit;margin:0;padding:3px 10px;width:auto;height:auto;border:1px solid GrayText;"
         "border-radius:6px;background:ButtonFace;color:ButtonText;cursor:pointer');"
         "b.type='button';b.textContent=label;"
-        "b.onclick=()=>{bar.remove();window.bezel.invoke('bezel-update:'+what).catch(console.warn)};bar.append(b)}"
-        "document.body.append(bar)})();");
+        "b.onclick=()=>{bar.remove();room.removeProperty('--bezel-update-height');say(what)};bar.append(b)}"
+        /* The page's CSS leaves this much room, so the line covers nothing. */
+        "document.body.append(bar);"
+        "const fit=()=>{if(bar.isConnected)room.setProperty('--bezel-update-height',bar.offsetHeight+'px')};"
+        "new ResizeObserver(fit).observe(bar);fit();say('shown')})();");
     clack_str_drop(&raw);
     clack_str_drop(&quoted);
     return js;
+}
+
+static void *update_reap(void *child) {
+    int status;
+    if (waitpid((pid_t)(intptr_t)child, &status, 0) > 0 && (!WIFEXITED(status) || WEXITSTATUS(status)))
+        fputs("bezel: could not open the release page\n", stderr);
+    return NULL;
 }
 
 static void update_open(const char *url) {
@@ -307,14 +332,13 @@ static void update_open(const char *url) {
 #endif
     char *const argv[] = { (char *)program, (char *)url, NULL };
     pid_t pid;
-    int status;
-    if (posix_spawn(&pid, program, NULL, NULL, argv, environ) ||
-        waitpid(pid, &status, 0) < 0 || !WIFEXITED(status) || WEXITSTATUS(status))
-        fprintf(stderr, "bezel: could not open %s\n", url);
+    pthread_t thread;
+    if (posix_spawn(&pid, program, NULL, NULL, argv, environ)) fprintf(stderr, "bezel: could not open %s\n", url);
+    else if (!pthread_create(&thread, NULL, update_reap, (void *)(intptr_t)pid)) pthread_detach(thread);
 #endif
 }
 
-/* The three buttons. Only while a notice is up, so a page cannot use them
+/* The page saying the line is up, and the three buttons. Only while a notice is up, so a page cannot use them
  * to open anything by itself at another time. */
 static int update_command(const char *cmd) {
     if (strncmp(cmd, "bezel-update:", 13)) return 0;
@@ -322,9 +346,16 @@ static int update_command(const char *cmd) {
     pthread_mutex_lock(&up.lock);
     int done = 0;
     if (up.latest[0]) {
+        if (!strcmp(what, "shown")) {
+            UpdateState s = update_load();
+            s.shown = (long long)time(NULL);
+            up.seen = !update_save(s);
+            pthread_mutex_unlock(&up.lock);
+            return 1;
+        }
         if (!strcmp(what, "open")) {
             char url[320];
-            snprintf(url, sizeof url, "https://github.com/%s/releases/tag/v%s", up.repo, up.latest);
+            snprintf(url, sizeof url, "https://github.com/%s/releases/tag/%s", up.repo, up.latest);
             update_open(url);
             done = 1;
         } else if (!strcmp(what, "skip")) {
@@ -345,18 +376,19 @@ static void *update_run(void *unused) {
     char url[320], latest[32];
     snprintf(url, sizeof url, "https://api.github.com/repos/%s/releases/latest", up.repo);
     sleep(2); /* never in the way of the launch */
+    if (bezel_update_setting() != 1) return NULL;
     if (!update_check(url, "=https", (long long)time(NULL), latest, sizeof latest)) return NULL;
     pthread_mutex_lock(&up.lock);
     snprintf(up.latest, sizeof up.latest, "%s", latest);
     pthread_mutex_unlock(&up.lock);
     ClackString js = update_script(latest);
-    /* There is no page to take it until the window has one. */
+    /* There may be no page to take it yet: again until it says it has it. */
     for (int i = 0; i < 20 && bezel_update_setting() == 1; ++i, sleep(1)) {
-        if (bezel_eval_js(js.data)) continue;
-        UpdateState s = update_load();
-        s.shown = (long long)time(NULL);
-        update_save(s);
-        break;
+        pthread_mutex_lock(&up.lock);
+        int done = up.seen || !up.latest[0];
+        pthread_mutex_unlock(&up.lock);
+        if (done) break;
+        bezel_eval_js(js.data);
     }
     clack_str_drop(&js);
     return NULL;
