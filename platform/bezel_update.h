@@ -140,6 +140,9 @@ void bezel_update_set(int on) {
         unlink(up.off);
         return;
     }
+    pthread_mutex_lock(&up.lock);
+    up.latest[0] = '\0'; /* the buttons go with the line */
+    pthread_mutex_unlock(&up.lock);
     if (update_write(up.off, "")) fprintf(stderr, "bezel: cannot save the update setting: %s\n", strerror(errno));
     bezel_eval_js("document.getElementById('bezel-update')?.remove();document.documentElement.style.removeProperty('--bezel-update-height');");
 }
@@ -241,15 +244,24 @@ static int update_check(const char *url, const char *protocol, long long now, ch
     if (now - s.checked >= UPDATE_DAY || now < s.checked) {
         /* Claim the day before asking, so a quit or a crash cannot repeat it.
          * No cache, no request. */
+        /* Two copies starting together: only the one holding the cache folder
+         * asks. Locking the folder leaves no lock file behind. */
+        char folder[1100];
+        update_parents(up.cache);
+        snprintf(folder, sizeof folder, "%s", up.cache);
+        char *slash = strrchr(folder, '/');
+        if (!slash) return 0;
+        *slash = '\0';
+        int lock = open(folder, O_RDONLY | O_CLOEXEC);
+        if (lock < 0) return 0;
+        if (flock(lock, LOCK_EX | LOCK_NB)) { close(lock); return 0; }
+        s = update_load(); /* another copy may just have finished */
+        if (s.checked && now >= s.checked && now - s.checked < UPDATE_DAY) { close(lock); goto judge; }
+        /* Claim the day before asking, so a quit or a crash cannot repeat it.
+         * No cache, no request. */
         s.checked = now;
         snprintf(s.error, sizeof s.error, "the check did not finish");
-        /* Two copies starting together: only the one holding the lock asks. */
-        char claim[1120];
-        snprintf(claim, sizeof claim, "%s.lock", up.cache);
-        update_parents(claim);
-        int lock = open(claim, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
-        if (lock < 0) return 0;
-        if (flock(lock, LOCK_EX | LOCK_NB) || update_save(s)) { close(lock); return 0; }
+        if (update_save(s)) { close(lock); return 0; }
         static char body[262144];
         int code = update_fetch(url, protocol, body, sizeof body);
         pthread_mutex_lock(&up.lock);
@@ -275,6 +287,7 @@ static int update_check(const char *url, const char *protocol, long long now, ch
         close(lock);
         if (failed) return 0;
     }
+judge:
     if (update_tag_key(s.latest) < 0 || update_tag_key(s.latest) <= update_key(up.version)) return 0;
     if (!strcmp(s.latest, s.skipped)) return 0;
     if (s.shown && now >= s.shown && now - s.shown < UPDATE_DAY) return 0;
@@ -307,7 +320,8 @@ static ClackString update_script(const char *latest) {
         "b.onclick=()=>{bar.remove();room.removeProperty('--bezel-update-height');say(what)};bar.append(b)}"
         /* The page's CSS leaves this much room, so the line covers nothing. */
         "document.body.append(bar);"
-        "const fit=()=>{if(bar.isConnected)room.setProperty('--bezel-update-height',bar.offsetHeight+'px')};"
+        "const fit=()=>{if(bar.isConnected)room.setProperty('--bezel-update-height',bar.offsetHeight+'px');"
+        "else room.removeProperty('--bezel-update-height')};"
         "new ResizeObserver(fit).observe(bar);fit();say('shown')})();");
     clack_str_drop(&raw);
     clack_str_drop(&quoted);

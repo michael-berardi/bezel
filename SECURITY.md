@@ -60,7 +60,8 @@ Only apps with `[updates]` in `bezel.toml` have it. The request is made in nativ
 code over HTTPS by `/usr/bin/curl`; the page's Content-Security-Policy is not
 relaxed. From the reply only a tag of the form `x.y.z` is used, and the link it
 opens is built from your own `repo` setting, never taken from the reply. The
-page can use the three buttons only while the notice is up.
+page can use the three buttons only after a notice was shown and until one is
+chosen or the check is switched off, and they reach nothing else.
 
 ## Known limits
 

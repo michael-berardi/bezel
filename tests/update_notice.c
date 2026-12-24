@@ -67,6 +67,11 @@ int main(int argc, char **argv) {
     CHECK(update_check(url, "=file", T + UPDATE_DAY - 1, latest, sizeof latest) && !strcmp(latest, "v1.3.0"));
     CHECK(update_check(url, "=file", T + UPDATE_DAY, latest, sizeof latest) && !strcmp(latest, "v1.4.0"));
 
+    /* The cache folder holds the one file the docs name. */
+    char lockfile[1200];
+    snprintf(lockfile, sizeof lockfile, "%s.lock", up.cache);
+    CHECK(access(lockfile, F_OK));
+
     /* Shown: quiet for a day. Skip: quiet until a newer release. */
     UpdateState s = update_load();
     s.shown = T + UPDATE_DAY;
