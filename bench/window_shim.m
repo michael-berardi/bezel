@@ -151,7 +151,8 @@ __attribute__((constructor)) static void shim_start(void) {
     SEL order[] = { @selector(makeKeyAndOrderFront:), @selector(orderFront:), @selector(orderBack:), @selector(orderFrontRegardless) };
     for (int i = 0; i < 4; i++) {
         SEL sel = order[i];
-        __block IMP old = swap(win, sel, ^(NSWindow *w, id sender) {
+        // orderFrontRegardless passes no sender: never retain what may be garbage.
+        __block IMP old = swap(win, sel, ^(NSWindow *w, __unsafe_unretained id sender) {
             BOOL first = !gOrdered;
             gOrdered = YES;
             hide(w);
