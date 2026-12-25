@@ -1232,19 +1232,20 @@ static void bz_on_message(WebKitUserContentManager *manager,
     if (!jsc_value_is_string(value)) return;
     char *text = jsc_value_to_string(value);
 
+    /* The page may close its own window: nothing of the pane after dispatch. */
     const char *prev_from = bezel__g.from;
-    uint32_t prev_serial = bezel__g.serial;
-    bezel__g.from = pane->is_main ? NULL : pane->label;
-    bezel__g.serial = pane->serial;
+    uint32_t prev_serial = bezel__g.serial, serial = pane->serial;
+    char *from = pane->is_main ? NULL : g_strdup(pane->label);
+    bezel__g.from = from;
+    bezel__g.serial = serial;
     char *reply = bezel__dispatch(text);
     bezel__g.from = prev_from;
     bezel__g.serial = prev_serial;
+    g_free(from);
     g_free(text);
 
     if (reply) {
-        /* Pane may have been destroyed inside dispatch. */
-        if (bz_find_pane_by_serial(pane->serial))
-            bz_eval_on_pane(pane, reply);
+        bz_eval_on_pane(bz_find_pane_by_serial(serial), reply);
         bezel_free(reply);
     }
 }
@@ -1909,6 +1910,11 @@ static void bz_close_pane(BzPane *pane, gboolean force)
     bz_forget_pane(pane);
     if (pane->window) {
         GtkWidget *w = pane->window;
+        /* A script that still runs keeps the view alive for a moment. */
+        if (pane->content)
+            g_signal_handlers_disconnect_by_data(pane->content, pane);
+        if (pane->view) g_signal_handlers_disconnect_by_data(pane->view, pane);
+        g_signal_handlers_disconnect_by_data(w, pane);
         pane->window = NULL;
         pane->view = NULL;
         gtk_widget_destroy(w);
@@ -3280,7 +3286,11 @@ int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
 
 static void bz_relaunch(void)
 {
-    char *exe = bz_self_exe();
+    /* An AppImage is mounted only while it runs: start the file itself. */
+    const char *image = getenv("APPIMAGE");
+    char *exe = image && image[0] == '/' && !access(image, X_OK)
+                    ? g_strdup(image)
+                    : bz_self_exe();
     GPtrArray *cmd = bz_read_cmdline();
     if (!exe) {
         g_printerr("bezel: could not restart\n");
