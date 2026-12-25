@@ -136,7 +136,7 @@ Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-25 with [`bench/run_bench
 | Build files in the project after the first build | **0 B** *(plus 995.7 KiB in one cache shared by all projects)* | 944.4 MiB | **No `target/`** |
 | Launch to window on screen | **113 ms** *(92–185 ms, n=30)* | 202 ms *(169–245 ms, n=30)* | **Bezel takes 0.56× the time** *(95% interval 0.52–0.64)* |
 | Launch to first text on the page | 290 ms *(222–444 ms, n=30)* | 279 ms *(199–335 ms, n=30)* | No clear difference: 1.04× the time *(0.92–1.24)* |
-| Memory with the window open | 83.1 MiB *(n=30)* | 77.2 MiB *(n=30)* | Bezel uses 1.08× the memory *(1.07–1.09)* |
+| Memory 3 seconds after the window | 83.1 MiB *(n=30)* | 77.2 MiB *(n=30)* | Bezel uses 1.08× the memory *(1.07–1.09)* |
 | Cold headless WebView + JS↔IPC round trip | 235 ms *(n=5)* | Not built in |  |
 
 How it was measured:
@@ -149,7 +149,7 @@ How it was measured:
 - No window was visible. [`window_probe`](../bench/window_probe.c) loads [`window_shim.m`](../bench/window_shim.m) into both apps, which makes their windows transparent and stops them taking the focus. Neither program file is changed.
 - "Window on screen" is when macOS lists the window. At that point both windows are still empty: Bezel's has the page's background colour, and the text follows. "First text" is the page's own first contentful paint.
 - Bezel's early window needs a background colour it can read from the page. See [When the window appears](#when-the-window-appears-macos).
-- Memory is the macOS footprint of the app plus its WebKit helper processes, three seconds after the window appears. A sample that misses a process is rejected.
+- Memory is the macOS footprint of the app plus its WebKit helper processes, three seconds after the window appears. A page in Bezel then still has a spare copy of its picture, which macOS takes back soon after: ten seconds after the window, in 4 more launches of each app, Bezel used 76.7 MiB and Tauri 75.6 MiB. A sample that misses a process is rejected.
 - The Mac was in normal use (load average 5.1–10.7).
 
 ### Architectural Comparison: Bezel vs. Tauri 2, Electron & egui

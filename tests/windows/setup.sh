@@ -89,6 +89,9 @@ tree "$APP" > /tmp/after
 check "a cut-off update without its lists: what was set aside stays" cmp /tmp/before /tmp/after
 mv "$U/old/App.exe" "$APP/"
 rm -r "$U"
+quit helper.exe # it ends by itself after two minutes
+"$W64" "$APP/helper.exe" wait >/dev/null 2>&1 &
+sleep 3
 # What an update that ended well could not delete is not the version before.
 mkdir -p "$APP/.update/old"
 echo ancient > "$APP/.update/old/App.exe"
@@ -104,6 +107,9 @@ quit App.exe
 rm -rf "$APP/.update"
 tree "$APP" > /tmp/after
 check "while the version before the last still runs: no file is different" cmp /tmp/whole /tmp/after
+quit helper.exe # it ends by itself after two minutes
+"$W64" "$APP/helper.exe" wait >/dev/null 2>&1 &
+sleep 3
 # Two setup programs at once.
 code $S/app2.exe /S > /tmp/first &
 FIRST=$!

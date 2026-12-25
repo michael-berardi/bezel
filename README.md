@@ -18,9 +18,9 @@ Both apps show the same page and were built from their official starters on the 
 | Build after a change | 1.6 s | 45.3 s |
 | Program size | 371 KB | 4.0 MB |
 | Build files left in the project | none | 990 MB |
-| Memory | 87.2 MB | 81.0 MB |
+| Memory just after the start | 87.2 MB | 81.0 MB |
 
-Measured on one Apple silicon Mac on December 25, 2026. Bezel opens the window first, in the color of your page, and the text follows. The small difference in first text is within the noise; the one in memory is real. [Method and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
+Measured on one Apple silicon Mac on December 25, 2026. Bezel opens the window first, in the color of your page, and the text follows. The small difference in first text is within the noise. Memory is measured three seconds after the start; after ten, both use about 80 MB. [Method and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
 
 ## Install
 

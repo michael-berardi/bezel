@@ -14,10 +14,10 @@ Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed
 ### Good to know
 - Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing. After an update on Linux, the version before comes back then.
 - An update on Windows replaces all files of the app or none, and takes away files that the new version no longer has. It also takes over from a setup program made by Tauri. If the computer stops in the middle, the next setup program first puts the old version back.
-- `bezel build` refuses resources that Windows cannot have, such as `a*.txt`, and links to nothing.
+- A build for Windows refuses files that Windows cannot have, such as `a*.txt`, and links to nothing.
 - A menu's shortcuts work on Windows while the page has the keyboard. The browser's own, such as F5 and Ctrl+P, do nothing unless `devtools` is on.
 - Setup programs are not signed yet; sign them with your own certificate.
-- The comparison with Tauri 2 is measured again on this version. The window still opens in a little more than half the time. A Bezel app now uses about 6 MB (8%) more memory than the same app in Tauri; with 0.4.8 it was the same.
+- The comparison with Tauri 2 is measured again on this version. The window still opens in a little more than half the time. In the first seconds a Bezel app uses about 6 MB more memory than the same app in Tauri, after ten seconds 1 MB more.
 
 ## 0.6.2 - 2026-12-25
 
