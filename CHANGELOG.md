@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.2 - 2026-12-25
+
+- Rebuilt on Clack 0.8.0, which Bezel now needs. The commands work as before.
+- Apps are about 33 KB larger than with Clack 0.7.1. In exchange, maps, JSON and text are faster.
+
 ## 0.6.1 - 2026-12-25
 
 - **A Mac app that tidies up before it quits no longer stops a logout, restart or shutdown.** An app that refused `quit-requested` and called `bezel_quit` a moment later told macOS to call the logout off. macOS now waits for it, up to 20 seconds. The event says with `session` whether the whole session ends.

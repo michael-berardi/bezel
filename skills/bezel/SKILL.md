@@ -5,7 +5,7 @@ description: Create, test, automate, and ship local desktop apps with Bezel, Cla
 
 # Bezel desktop apps
 
-Use a trusted Bezel checkout. Build for the host with Clack 0.7.1 or later and its native toolchain. macOS uses AppKit + WKWebView; Linux needs GTK3 and WebKit2GTK 4.1; Windows needs WebView2.
+Use a trusted Bezel checkout. Build for the host with Clack 0.8.0 or later and its native toolchain. macOS uses AppKit + WKWebView; Linux needs GTK3 and WebKit2GTK 4.1; Windows needs WebView2.
 
 ```sh
 export PATH="$HOME/.local/bin:$PATH" BEZEL_HOME="$PWD"

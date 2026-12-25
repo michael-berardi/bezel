@@ -4,7 +4,7 @@ Bezel turns a web page and a little code in [Clack](https://github.com/michael-b
 
 [Website](https://paretocybernetics.com/projects/bezel/) · [Guide](docs/guide.md) · [Releases](https://github.com/michael-berardi/bezel/releases) · [Changelog](CHANGELOG.md)
 
-Your app uses the web view that is already part of the system, so there is no browser to ship with it. The starter app is one program of about 280 KB. Its first build takes seconds instead of minutes, and its window is on screen in about half the time of the same app in Tauri 2. [Good Night](https://github.com/michael-berardi/goodnight) and [Skribi](https://github.com/michael-berardi/skribi) are built with Bezel.
+Your app uses the web view that is already part of the system, so there is no browser to ship with it. The starter app is one program of about 370 KB. Its first build takes seconds instead of minutes, and its window is on screen in about half the time of the same app in Tauri 2. [Good Night](https://github.com/michael-berardi/goodnight) and [Skribi](https://github.com/michael-berardi/skribi) are built with Bezel.
 
 ## Compared with Tauri 2
 
@@ -24,7 +24,7 @@ Measured on one Apple silicon Mac on December 23, 2026. Bezel opens the window f
 
 ## Install
 
-You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.7.1 or newer, with `~/.local/bin` on your PATH.
+You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.8.0 or newer, with `~/.local/bin` on your PATH.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git
