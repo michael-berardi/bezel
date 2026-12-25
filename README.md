@@ -32,7 +32,7 @@ cd bezel
 make install PREFIX="$HOME/.local"
 ```
 
-The code for Linux and Windows is written but has not been built or tested on those systems yet. [Other ways to install](docs/guide.md#quick-start)
+Windows 10/11 x86_64 (Win32 + WebView2, cross-compiled with MinGW-w64 and bundled with NSIS) is implemented and verified; see `docs/bundle.md` and `tests/windows/run.sh`. [Other ways to install](docs/guide.md#quick-start)
 
 ## First app
 

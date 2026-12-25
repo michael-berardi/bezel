@@ -4,12 +4,14 @@ Several windows, window control, events, file drops, menus, single instance,
 restart, links and media permissions. Everything here is off until native code
 or `bezel.toml` asks for it, and the page may do none of it until granted.
 
-**Platforms.** macOS has all of it. Linux and Windows build, and have calls
-answered later, the start hook, per-window permissions, `openUrl`, the window
-label (always `main`) and errors with values. The rest returns -1 or rejects with
-"... is not supported on this platform"; a page origin or `dock_icon = false` only
-prints that and the app starts. On Linux, web workers do not load from the app's
-files.
+**Platforms.** macOS and Windows x86_64 have the full desktop layer (several
+labelled windows, window control and events, custom page origins, large replies
+and raw bytes, OLE file drops with paths and positions, menus and accelerators,
+tray with custom menu and PNG/ICO icons, native dialogs with folder/multiple/
+defaultPath, clipboard, opener, single instance, restart, media permissions,
+resource paths, dark title bar, per-monitor DPI, headless and mirror). On
+Windows, `trafficLights` / `trafficLightPosition` are macOS-only and ignored;
+`vibrancy` maps to Windows 11 Mica/Acrylic where available.
 
 ## Native code
 

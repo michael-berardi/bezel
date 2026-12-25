@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased - Windows x86_64 (Win32 + WebView2 + NSIS)
+
+- **Full Windows 10/11 x86_64 backend (`platform/windows/bezel_win.c`)**, cross-compiled with MinGW-w64 (`x86_64-w64-mingw32-gcc`) against the vendored BSD-3-Clause Microsoft WebView2 header (`1.0.4443.33`, pinned by SHA-256). Locates the installed Evergreen WebView2 Runtime directly via the Windows registry (`EmbeddedBrowserWebView.dll`) without shipping `WebView2Loader.dll`, and reports a named error with Microsoft's download URL when missing.
+- **Full desktop parity on Windows:** custom scheme and page origin (`bezel_set_page_origin`), CSP and Range requests, IPC with deferred answers, error JSON values, large replies and raw bytes (`ArrayBuffer`), multi-window management and events, dark title bar (`DWMWA_USE_IMMERSIVE_DARK_MODE`) and live system theme tracking, PerMonitorV2 DPI awareness, OLE `IDropTarget` file drops with UTF-8 paths and logical coordinates, menus and accelerators, system tray with PNG/ICO icon loading and nested menus, `IFileOpenDialog`/`IFileSaveDialog` (folders, multiple selection, `defaultPath`), clipboard, opener, Named Mutex + Named Pipe single instance, `CreateProcessW` restart, media permissions, `bezel_resource_path`, non-persistent mirror profile cleanup, and WinHTTP TLS 1.2+ update notice (`platform/bezel_update.h`).
+- **Windows bundling and resources (`bezel bundle --target x86_64-pc-windows-gnu`):** embeds application icon (`.ico` or `.png` wrapped into `.ico`), `VS_VERSION_INFO`, and `PerMonitorV2` + UTF-8 manifest via `windres`, and packages a per-user NSIS `setup.exe` (`RequestExecutionLevel user`, silent `/S`, `/LAUNCH` self-update with exit-wait retry, `Uninstall.exe`, `HKCU` Uninstall registration, Start Menu shortcut) via `makensis`.
+- **Windows verification (`tests/windows/run.sh`):** 120-check native Win32 test suite, two-process single-instance Named Pipe test, restart test, WebView2 registry & COM Options4 custom-scheme loader test, standalone Clack+Bezel build, silent NSIS `/S` install and uninstall verified in Wine, plus a real-Windows WebView2 self-test (`tests/windows/bezel_selftest.c`) writing `report.json` and PNG screenshots.
+
 ## 0.6.1 - 2026-12-25
 
 - **A Mac app that tidies up before it quits no longer stops a logout, restart or shutdown.** An app that refused `quit-requested` and called `bezel_quit` a moment later told macOS to call the logout off. macOS now waits for it, up to 20 seconds. The event says with `session` whether the whole session ends.
