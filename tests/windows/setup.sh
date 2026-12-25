@@ -59,11 +59,21 @@ quit test_win_native.exe
 
 # An update that was cut off, by a power failure or so: the old version is whole again, even if the next update is refused.
 tree "$APP" > /tmp/whole
-mkdir -p "$APP/.update/old/resources" "$APP/.update/new"
-mv "$APP/App.exe" "$APP/Uninstall.list" "$APP/.update/old/"
-mv "$APP/resources/data.txt" "$APP/.update/old/resources/"
-echo half > "$APP/resources/data.txt"
-touch "$APP/.update/busy"
+U="$APP/.update"
+mkdir -p "$U/old/resources/sub/dir1" "$U/new/resources/sub/dir2" "$APP/resources/sub/dir2"
+cp "$APP/Uninstall.list" "$U/list-old"
+printf '%s\n' App.exe helper.exe 'resources\data.txt' 'resources\sub\dir2\empty\' 'resources\sub\dir2\only2.txt' Uninstall.exe Uninstall.list |
+    iconv -t UTF-16LE > "$U/list-new"
+# helper.exe is still where it was, and runs.
+mv "$APP/App.exe" "$APP/Uninstall.exe" "$APP/Uninstall.list" "$U/old/"
+mv "$APP/resources/data.txt" "$U/old/resources/"
+mv "$APP/resources/sub/dir1/only1.txt" "$U/old/resources/sub/dir1/"
+echo new > "$APP/App.exe"
+echo new > "$APP/resources/data.txt"
+chmod a-w "$APP/resources/data.txt"
+echo new > "$APP/resources/sub/dir2/only2.txt"
+for f in helper.exe Uninstall.exe Uninstall.list; do echo new > "$U/new/$f"; done
+touch "$U/busy"
 "$W64" "$APP/helper.exe" wait >/dev/null 2>&1 &
 sleep 3
 check "after one that was cut off: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]

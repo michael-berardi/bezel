@@ -79,7 +79,8 @@ refuse() { # <what it says> <file>
 }
 mkdir "$WORK/bad"
 ln -s nowhere "$WORK/bad/link"; refuse "a link to nothing" "a link to nothing"
-for odd in 'a*.txt' 'what?' 'a:b' 'end.' 'end '; do
+mkdir "$WORK/bad/in"; ln -s .. "$WORK/bad/in/up"; refuse "a link to a folder that it is in" "a loop"
+for odd in 'a*.txt' 'what?' 'a:b' 'end.' 'end ' 'nul.txt' 'COM1'; do
     echo x > "$WORK/bad/$odd"; refuse "Windows cannot have a file of this name" "$odd"
 done
 echo "PASS files that Windows cannot have stop the build"

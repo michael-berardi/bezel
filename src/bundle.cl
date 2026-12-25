@@ -461,8 +461,9 @@ Fedora: sudo dnf install webkit2gtk4.1
 Arch: sudo pacman -S webkit2gtk-4.1
 openSUSE: sudo zypper install libwebkit2gtk-4_1-0"
     back=
-    # An update that keeps the version before as NAME.previous gets it back: only a new file, put there minutes ago.
-    if [ -n "$APPIMAGE" ] && [ -f "$APPIMAGE.previous" ] && [ -n "$(find "$APPIMAGE" -prune -cmin -10 2>/dev/null)" ] && mv -f "$APPIMAGE.previous" "$APPIMAGE"; then
+    # An update that keeps the version before as NAME.previous gets it back: only when both were put there minutes ago.
+    if [ -n "$APPIMAGE" ] && [ -x "$APPIMAGE.previous" ] &&
+      [ -n "$(find "$APPIMAGE" -prune -cmin -10 2>/dev/null)" ] && [ -n "$(find "$APPIMAGE.previous" -prune -cmin -10 2>/dev/null)" ] && mv -f "$APPIMAGE.previous" "$APPIMAGE"; then
       back=1 text="$text
 
 The version you had before is back. After that, update again."

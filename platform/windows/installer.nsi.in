@@ -13,7 +13,8 @@ AllowSkipFiles off
 !define NEW "$INSTDIR\.update\new"
 !define OLD "$INSTDIR\.update\old"
 !define LIST "Uninstall.list"
-!define BUSY "$INSTDIR\.update\busy" ; there while the app is neither the old version nor the new one
+; There while the app is neither the old version nor the new one, with the lists of both beside it.
+!define BUSY "$INSTDIR\.update\busy"
 Var List
 Var Path
 Var Failed
@@ -128,9 +129,19 @@ Function PutIn
     ${EndIf}
   ${EndIf}
 FunctionEnd
+; What is not in the folder of the new version any more was put in: it goes there again.
 Function TakeOut
-  ${IfNot} ${FileExists} "${NEW}\$Path"
+  StrCpy $1 $Path 1 -1
+  ${If} $1 != "\"
+  ${AndIfNot} ${FileExists} "${NEW}\$Path"
+  ${AndIf} ${FileExists} "${FULL}"
+    ${GetParent} "${NEW}\$Path" $1
+    CreateDirectory $1
+    ClearErrors
     Rename "${FULL}" "${NEW}\$Path"
+    ${If} ${Errors}
+      StrCpy $Lost $Path
+    ${EndIf}
   ${EndIf}
 FunctionEnd
 Function PutBack
@@ -144,11 +155,29 @@ Function PutBack
     ${EndIf}
   ${EndIf}
 FunctionEnd
-; An update that was cut off, by a power failure or so, has left what it had set aside: that goes back first.
-Function Restore
-  ${If} ${FileExists} "${OLD}\$Path"
-    Delete "${FULL}"
-    Call PutBack
+!macro SAVELIST list
+  StrCpy $R4 "$PLUGINSDIR\${list}"
+  StrCpy $R5 "$INSTDIR\.update\list-${list}"
+  System::Call 'kernel32::CopyFileW(w R4, w R5, i 0) i .r1'
+  ${If} $1 = 0
+    StrCpy $Failed "${LIST}"
+  ${EndIf}
+!macroend
+!define SaveList "!insertmacro SAVELIST"
+; Half of an update is worse than none: the old version again, from the lists $0new and $0old.
+Function Undo
+  StrCpy $Lost ""
+  StrCpy $List "$0new"
+  GetFunctionAddress $R1 TakeOut
+  Call Walk
+  GetFunctionAddress $R1 Prune
+  Call Walk
+  GetFunctionAddress $R1 PutBack
+  Call Walk
+  StrCpy $List "$0old"
+  Call Walk
+  ${If} $Lost == ""
+    Delete "${BUSY}"
   ${EndIf}
 FunctionEnd
 ; An app that came with an installer of another kind may run this one with /S and quit only when it is done, as those of Tauri
@@ -196,11 +225,11 @@ Function Launch
 FunctionEnd
 Function .onInstFailed
   ${If} $Mine != 1 ; it is another setup's
+  ${OrIf} $Lost != "" ; the next start needs it
     Return
   ${EndIf}
   SetOutPath "$INSTDIR"
-  RMDir /r "${NEW}"
-  RMDir "$INSTDIR\.update"
+  RMDir /r "$INSTDIR\.update"
 FunctionEnd
 
 Section "Install"
@@ -220,17 +249,21 @@ Section "Install"
   StrCpy $Mine 1
   StrCpy $Lost ""
   ${If} ${FileExists} "${BUSY}"
-    CopyFiles /SILENT "${OLD}\${LIST}" "$PLUGINSDIR\cut"
-    ${IfNot} ${FileExists} "$PLUGINSDIR\cut"
-      CopyFiles /SILENT "$INSTDIR\${LIST}" "$PLUGINSDIR\cut"
-    ${EndIf}
-    ${Each} cut Restore
-    ${Each} new Restore
+    ; An update was cut off, by a power failure or so.
+    StrCpy $0 "$INSTDIR\.update\list-"
+    StrCpy $Tries 0
+    ${Do}
+      Call Undo
+      IntOp $Tries $Tries + 1
+      ${If} $Lost == ""
+      ${OrIf} $Tries > 40
+        ${Break}
+      ${EndIf}
+      Sleep 250
+    ${Loop}
     ${If} $Lost != ""
-      SetErrorLevel 3
       Abort "$Lost cannot be put back after an update that was cut off. Quit @NAME@ and start this again."
     ${EndIf}
-    Delete "${BUSY}"
   ${EndIf}
   ; Unpack beside the old version, so that a full disk changes nothing.
   RMDir /r "$INSTDIR\.update"
@@ -259,6 +292,8 @@ Section "Install"
     ${Each} old Check
     ${Each} new Check
     ${If} $Failed == ""
+      ${SaveList} old
+      ${SaveList} new
       FileOpen $1 "${BUSY}" w
       FileClose $1
       ${Each} old SetAside
@@ -268,15 +303,11 @@ Section "Install"
       ${If} $Failed == ""
         ${Break}
       ${EndIf}
-      ; Half of an update is worse than none.
-      ${Each} new TakeOut
-      ${Each} new Prune
-      ${Each} new PutBack
-      ${Each} old PutBack
+      StrCpy $0 "$PLUGINSDIR\"
+      Call Undo
       ${If} $Lost != ""
         ${Break}
       ${EndIf}
-      Delete "${BUSY}"
       RMDir /r "${OLD}"
     ${EndIf}
     IntOp $Tries $Tries + 1
@@ -350,6 +381,7 @@ Section "Uninstall"
   ${un.Each} new Prune
   Delete "$INSTDIR\${LIST}"
   Delete "$INSTDIR\Uninstall.exe"
+  RMDir /r "$INSTDIR\.update"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@"
 SectionEnd

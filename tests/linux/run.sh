@@ -299,6 +299,11 @@ told=$(env PATH="$tmp/without:$PATH" DISPLAY=:0 APPDIR="$tmp/AppDir" APPIMAGE="$
 [[ $told == 'before --x a b none' && ! -e "$tmp/old.AppImage.previous" ]] || fail "AppRun gave <$told>"
 grep -q 'apt install libwebkit2gtk-4.1-0' "$tmp/log" && grep -q 'version you had before is back' "$tmp/told" || fail "AppRun does not say what is missing"
 if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
+# A new download beside what an old update left: both have to be new.
+printf '#!/bin/sh\ncase "$1" in *.previous) ;; *) echo "$1" ;; esac\n' >"$tmp/without/find"; chmod +x "$tmp/without/find"
+echo old >"$tmp/old.AppImage.previous"; chmod +x "$tmp/old.AppImage.previous"; echo new >"$tmp/old.AppImage"
+if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPDIR="$tmp/AppDir" APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
+[[ $(cat "$tmp/old.AppImage") == new ]] || fail "AppRun put an old version over a new download"
 # A file left over from an update long ago stays, and so does the version in use; "find" plays the clock.
 printf '#!/bin/sh\n' >"$tmp/without/find"; chmod +x "$tmp/without/find"
 echo old >"$tmp/old.AppImage.previous"; echo new >"$tmp/old.AppImage"
