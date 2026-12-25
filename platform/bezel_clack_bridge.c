@@ -270,7 +270,7 @@ static ClackString instance_id;
 int64_t bezel_bridge_desktop(ClackString options, ClackString single,
                              int64_t media, ClackString setup) {
     if (options.len && bezel_set_window_options(options.data)) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
         return 1;
 #else
         fputs("bezel: extra window options are not supported on this platform\n", stderr);
@@ -285,7 +285,7 @@ int64_t bezel_bridge_desktop(ClackString options, ClackString single,
         if (next) *next++ = 0;
         if (line[0] == 'o') {
             if (bezel_set_page_origin(line + 2)) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
                 /* Starting elsewhere would hide the user's saved data. */
                 fprintf(stderr, "bezel: %s cannot be the page origin\n", line + 2);
                 return 1;
@@ -481,7 +481,7 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
     if (!mirror && !cfg.headless && instance_id.len) {
         int first = bezel_single_instance(instance_id.data, 0, NULL);
         if (!first) return BEZEL_EXIT_OK;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(_WIN32)
         if (first < 0) { /* two copies may damage the data of an app that asked for one */
             fputs("bezel: cannot tell whether the app is already running\n", stderr);
             return BEZEL_EXIT_FAILED;
@@ -522,6 +522,35 @@ ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
         ClackString folder = str(path);
         clack_str_push_char(&folder, '/');
         for (const char *c = line; c < end; ++c) clack_str_push_char(&folder, *c);
+        if (!clack_fs_create_dir_all(folder, &error)) fprintf(stderr, "bezel: cannot create %s\n", folder.data);
+        clack_str_drop(&folder);
+    }
+    clack_str_drop(&error);
+    return str(path);
+#elif defined(_WIN32)
+    char exe[MAX_PATH], dir[MAX_PATH], check[MAX_PATH + 32], path[MAX_PATH * 2];
+    const char *base = getenv("LOCALAPPDATA");
+    DWORD n = GetModuleFileNameA(NULL, exe, MAX_PATH);
+    if (!base || !*base || !n || n >= MAX_PATH) return clack_str_new();
+    snprintf(dir, sizeof dir, "%s", exe);
+    char *slash = strrchr(dir, '\\');
+    if (!slash) return clack_str_new();
+    *slash = '\0';
+    snprintf(check, sizeof check, "%s\\Uninstall.exe", dir);
+    if (GetFileAttributesA(check) == INVALID_FILE_ATTRIBUTES) return clack_str_new();
+    char *stem = slash + 1;
+    char *dot = strrchr(stem, '.');
+    if (dot) *dot = '\0';
+    if (!*stem) return clack_str_new();
+    int len = snprintf(path, sizeof path, "%s\\%s", base, stem);
+    if (len < 0 || (size_t)len >= sizeof path) return clack_str_new();
+    if (look) return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES ? str(path) : clack_str_new();
+    CreateDirectoryA(path, NULL);
+    ClackString error = clack_str_new();
+    for (const char *line = allowed.data, *end; line && (end = strchr(line, '\n')); line = end + 1) {
+        ClackString folder = str(path);
+        clack_str_push_char(&folder, '\\');
+        for (const char *c = line; c < end; ++c) clack_str_push_char(&folder, *c == '/' ? '\\' : *c);
         if (!clack_fs_create_dir_all(folder, &error)) fprintf(stderr, "bezel: cannot create %s\n", folder.data);
         clack_str_drop(&folder);
     }
@@ -769,7 +798,9 @@ int64_t bezel_detach(ClackString program, ClackString a, ClackString b) {
 }
 /* Lock a folder until bezel_unlock or the end of this process; two at most.
  * Tries are a tenth of a second apart. */
+#ifndef _WIN32
 static int locks[2] = {-1, -1};
+#endif
 int64_t bezel_lock(ClackString dir, int64_t tries) {
 #ifdef _WIN32
     (void)dir; (void)tries;
