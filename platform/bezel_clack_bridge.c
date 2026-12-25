@@ -217,7 +217,12 @@ void bezel_bridge_set_capabilities(int64_t mask, ClackString dir,
 }
 int64_t bezel_grants(void) { return grants; }
 ClackString bezel_roots(void) { return clack_str_clone(roots); }
-ClackString bezel_info(void) { return clack_str_clone(info); }
+ClackString bezel_info(void) {
+#ifdef BEZEL_APP_ID
+    if (!info.len) return clack_str_from_cstr("{\"identifier\":\"" BEZEL_APP_ID "\"}"); /* asked before the app is set up */
+#endif
+    return clack_str_clone(info);
+}
 int64_t bezel_bridge_set_csp(ClackString s) { return bezel_set_csp(s.data); }
 int64_t bezel_bridge_window_set_title(ClackString s) { return bezel_window_set_title(s.data); }
 int64_t bezel_bridge_tray_set(ClackString s, ClackString tip) {
