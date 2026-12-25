@@ -33,14 +33,23 @@ print(",".join(parts))
 PY
 }
 
+# Fills in a template. A value is text, written as the kind of file wants it;
+# @ICON_LINE@ is a line of the file itself.
 subst() {
     python3 - "$@" << 'PY'
-import sys
-src, dst = sys.argv[1], sys.argv[2]
-text = open(src, "r", encoding="utf-8").read()
+import re, sys
+from xml.sax.saxutils import escape
+src, dst = sys.argv[1:3]
+def nsi(v): return v.replace("$", "$$").replace('"', '$\\"')
+def rc(v): return v.replace("\\", "\\\\").replace('"', '""')
+def xml(v): return escape(v, {'"': "&quot;"})
+write = nsi if dst.endswith(".nsi") else rc if dst.endswith(".rc") else xml
+values = {}
 for kv in sys.argv[3:]:
     k, v = kv.split("=", 1)
-    text = text.replace(k, v)
+    values[k] = v if k == "@ICON_LINE@" else write(re.sub(r"[\x00-\x1f]+", " ", v))
+text = open(src, encoding="utf-8").read()
+text = re.sub(r"@[A-Z_]+@", lambda m: values[m.group()], text)
 open(dst, "w", encoding="utf-8").write(text)
 PY
 }
@@ -76,7 +85,7 @@ res)
         "@VERSION@=$VER" "@EXE@=$EXE" "@COPYRIGHT@=$COPY" "@PUBLISHER@=$PUB"
 
     WR="${WINDRES:-x86_64-w64-mingw32-windres}"
-    "$WR" -I "$DIR" -O coff -i "$DIR/app.rc" -o "$DIR/app.res.o"
+    "$WR" -c 65001 -I "$DIR" -O coff -i "$DIR/app.rc" -o "$DIR/app.res.o"
     ;;
 nsis)
     # Args: <work> <out> <program> <name> <version> <id> <exe> <publisher> <icon_src> <helpers_nl> <res_pairs_nl>
@@ -105,34 +114,34 @@ nsis)
     ICON_LINE=""
     if [ -n "$ICON" ]; then
         case "$ICON" in
-            *.ico) cp "$ICON" "$WORK/installer.ico"
-                   ICON_LINE="$(printf 'Icon "%s"\nUninstallIcon "%s"\n' "$WORK/installer.ico" "$WORK/installer.ico")" ;;
-            *.png) png_to_ico "$ICON" "$WORK/installer.ico"
-                   ICON_LINE="$(printf 'Icon "%s"\nUninstallIcon "%s"\n' "$WORK/installer.ico" "$WORK/installer.ico")" ;;
+            *.ico) cp "$ICON" "$WORK/installer.ico" ;;
+            *.png) png_to_ico "$ICON" "$WORK/installer.ico" ;;
         esac
+        [ ! -f "$WORK/installer.ico" ] || ICON_LINE='Icon "installer.ico"
+UninstallIcon "installer.ico"'
     fi
 
-    # What the uninstaller deletes, file by file, and then the folders that are empty.
-    REMOVE="$(python3 - "$STAGE" << 'PY'
+    # What is installed, for the uninstaller and, with its own two files, for the next update.
+    python3 - "$WORK" << 'PY'
 import os, sys
-files, folders = [], []
-for at, inner, names in os.walk(sys.argv[1], followlinks=True):
-    rel = os.path.relpath(at, sys.argv[1])
-    files += [os.path.normpath(os.path.join(rel, n)) for n in names]
-    if rel != ".": folders.append(rel)
-quoted = lambda p: '"$INSTDIR\\' + p.replace("$", "$$").replace("/", "\\") + '"'
-print("\n".join(["  Delete " + quoted(p) for p in sorted(files)] + ["  RMDir " + quoted(p) for p in sorted(folders, reverse=True)]))
+stage, paths = os.path.join(sys.argv[1], "stage"), []
+for at, inner, names in os.walk(stage, followlinks=True):
+    rel = os.path.relpath(at, stage)
+    paths += [os.path.normpath(os.path.join(rel, n)) for n in names]
+    if not inner and not names: paths.append(rel + "/")
+paths = [p.replace("/", "\\") for p in sorted(paths)]
+for name, more in ("uninstall.list", []), ("files.list", ["Uninstall.exe", "Uninstall.list"]):
+    with open(os.path.join(sys.argv[1], name), "wb") as f:
+        f.write("".join(p + "\n" for p in paths + more).encode("utf-16-le"))
 PY
-)"
 
-    SETUP="$WORK/setup.exe"
     subst "$SDK/platform/windows/installer.nsi.in" "$WORK/installer.nsi" \
-        "@NAME@=$NAME" "@OUT@=$SETUP" "@ID@=$ID" "@EXE@=$EXE" \
-        "@STAGE@=$STAGE" "@VERSION@=$VER" "@PUBLISHER@=$PUB" \
-        "@ICON_LINE@=$ICON_LINE" "@REMOVE@=$REMOVE"
+        "@NAME@=$NAME" "@NAME_UI@=$(printf '%s' "$NAME" | sed 's/&/\&\&/g')" "@ID@=$ID" \
+        "@EXE@=$EXE" "@VERSION@=$VER" "@PUBLISHER@=$PUB" "@ICON_LINE@=$ICON_LINE"
 
-    "${MAKENSIS:-makensis}" -V2 "$WORK/installer.nsi"
-    mv -f "$SETUP" "$OUT"
+    # Paths in it are relative to its own folder.
+    "${MAKENSIS:-makensis}" -V2 -INPUTCHARSET UTF8 "$WORK/installer.nsi"
+    mv -f "$WORK/setup.exe" "$OUT"
     ;;
 *)
     echo "bundle.sh: unknown command: $CMD" >&2

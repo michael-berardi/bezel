@@ -137,10 +137,17 @@ bezel build  --target x86_64-pc-windows-gnu --release --no-bundle -o out/MyApp.e
   writes `Uninstall.exe` plus the `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<identifier>`
   entry (including `QuietUninstallString`).
 - **Self-update:** an app that downloads and verifies a newer `setup.exe` can
-  launch `setup.exe /S /LAUNCH` and call `bezel_quit(0)`. In silent mode `/S`
-  the installer waits up to 10 seconds for the exiting executable to unlock,
-  replaces it in place, updates the registry version, and relaunches the app
-  when `/LAUNCH` is passed.
+  launch `setup.exe /S /LAUNCH` and call `bezel_quit(0)`. The installer waits
+  up to 10 seconds until every installed file can be replaced, helpers too. Then it
+  replaces them all, updates the registry version, and starts the app when
+  `/LAUNCH` is passed. If a file stays in use or the disk is full, it changes
+  nothing and ends with exit code 3; with `/LAUNCH` it starts the old version
+  again, unless that still runs.
+- Files that a new version no longer has are removed. The installer knows them from
+  the old version's `Uninstall.list`. Other files in the app's folder stay, also
+  when the app is uninstalled.
+- The app name may have `&`, `'` or `$`, but nothing that a Windows file name
+  cannot have (`" < > | ? * / \ :`, or a dot or space at the end).
 - **WebView2 Runtime:** Bezel locates the installed Evergreen WebView2 Runtime
   (110 or later) directly through the Windows registry without shipping
   `WebView2Loader.dll`. If the runtime is missing, the app prints a named error

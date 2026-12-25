@@ -720,7 +720,7 @@ fn win_icon_src(b: Bundle, root: String) -> String {
 }
 
 pub fn problem_windows(b: Bundle, root: String, name: String, version: String) -> String {
-    if name.contains("/") || name.contains("\\") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.len() > 200 { return "[app] name cannot name a Windows installer"; }
+    if name.contains("/") || name.contains("\\") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.contains("\"") || name.contains("<") || name.contains(">") || name.contains("|") || name.contains("?") || name.contains("*") || name.ends_with(".") || name.ends_with(" ") || name.len() > 200 { return "[app] name cannot name a Windows installer"; }
     if version == "" { return "[app] version is empty"; }
     let rel = if b.windows_icon != "" { b.windows_icon.clone() } else if b.icon != "" && !b.icon.ends_with(".icns") { b.icon.clone() } else { "" };
     if rel != "" && inside(root.clone(), rel.clone()) == "" { return "missing or unsafe file: " + rel; }

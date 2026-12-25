@@ -39,6 +39,39 @@ echo "=== 2. Compile native Win32 test suite, mock WebView2 DLL & real-Windows s
     -o "$WORK/bezel_selftest.exe"
 echo "PASS test_win_native.exe, EmbeddedBrowserWebView.dll, bezel_selftest.exe built"
 
+echo "=== 2b. Names with special characters; setup programs of two versions ==="
+SDK="${BEZEL_TEST_SDK:-$ROOT}" # an older one shows what a test finds
+ODD="Mike's Notes & \$TEMP Café"
+WHO='Ann "A" $HOME & Co'
+mkdir -p "$WORK/res" "$WORK/setups"
+sh "$SDK/platform/windows/bundle.sh" res "$SDK" "$WORK/res" "$ODD <1>" 1.2.3 com.example.odd App 'C:\new "x"' "$WHO" ""
+python3 - "$WORK/res/build" "$ODD <1>" 'C:\new "x"' "$WHO" << 'PY'
+import sys, xml.dom.minidom
+at, name, *others = sys.argv[1:]
+shown = xml.dom.minidom.parse(at + "/app.manifest").getElementsByTagName("description")[0].firstChild.data
+assert shown == name, shown
+made = open(at + "/app.res.o", "rb").read()
+for text in [name, *others]: assert (text + "\0").encode("utf-16-le") in made, text
+PY
+echo "PASS manifest and version resource have the name, copyright and publisher as written"
+for v in 1 2; do
+    "$CC" -O2 -DVERSION="\"v$v\"" "$ROOT/tests/windows/setup_app.c" -o "$WORK/setup_app$v.exe"
+    IN="$WORK/setup_in$v"
+    mkdir -p "$IN/dir/empty"
+    cp "$WORK/setup_app$v.exe" "$IN/helper.exe"
+    echo "data $v" > "$IN/data.txt"
+    echo "d$v" > "$IN/dir/only$v.txt"
+    for kind in app odd; do
+        NAME=Rev; [ $kind = app ] || NAME="$ODD"
+        mkdir -p "$WORK/nsis-$kind$v"
+        sh "$SDK/platform/windows/bundle.sh" nsis "$SDK" "$WORK/nsis-$kind$v" "$WORK/setups/$kind$v.exe" \
+            "$WORK/setup_app$v.exe" "$NAME" "$v.0.0" com.example.rev App "$WHO" "" "$IN/helper.exe" \
+            "$(printf '%s\t%s\n' "$IN/data.txt" data.txt "$IN/dir" "sub/dir$v")" >/dev/null
+    done
+done
+cp "$ROOT/tests/windows/setup.sh" "$WORK/setup.sh"
+echo "PASS setup programs of two versions built"
+
 echo "=== 3. Build Clack+Bezel Windows app & per-user NSIS setup.exe ==="
 APP="$WORK/sample_app"
 mkdir -p "$APP/web" "$APP/assets"
@@ -100,6 +133,8 @@ echo "=== 4. Run Windows verification suite in Wine (headless Xvfb) ==="
 docker run --rm --name "bezel-windows-test-$$" \
     --platform linux/amd64 \
     -v "$WORK:/work" \
+    --tmpfs /small:size=600k \
+    -e LC_ALL=C.UTF-8 \
     -e HAS_CLACK_WIN="$HAS_CLACK_WIN" \
     -e WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe=" \
     "$WINE_IMAGE" \
@@ -118,6 +153,15 @@ docker run --rm --name "bezel-windows-test-$$" \
 
         echo "--- 4b. Two-process single-instance Named Pipe handoff ---"
         timeout 120 "$W64" /work/test_win_native.exe --si-test
+
+        timeout 120 "$W64" /work/test_win_native.exe --si-squat
+        timeout 120 "$W64" /work/test_win_native.exe --si-stall
+
+        echo "--- 4b2. Windows, dialogs and shortcuts ---"
+        timeout 120 "$W64" /work/test_win_native.exe --windows
+
+        echo "--- 4b3. Setup: update all or nothing, uninstall only what was installed ---"
+        bash /work/setup.sh
 
         echo "--- 4c. Restart (CreateProcessW self-relaunch) ---"
         rm -f /work/restart.ok

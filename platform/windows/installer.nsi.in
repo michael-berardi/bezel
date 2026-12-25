@@ -1,36 +1,223 @@
 Unicode True
-Name "@NAME@"
-OutFile "@OUT@"
+Name "@NAME@" "@NAME_UI@"
+OutFile "setup.exe"
 InstallDir "$LOCALAPPDATA\@NAME@"
 InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "InstallLocation"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+AllowSkipFiles off
 @ICON_LINE@
 !include "FileFunc.nsh"
+!include "LogicLib.nsh"
+!define FULL "$INSTDIR\$Path"
+!define NEW "$INSTDIR\.update\new"
+!define OLD "$INSTDIR\.update\old"
+!define LIST "Uninstall.list"
+Var List
+Var Path
+Var Failed
+Var Lost
+Var Tries
 Page directory
 Page instfiles
 UninstPage uninstConfirm
 UninstPage instfiles
-Section "Install"
-  SetOutPath "$INSTDIR"
-  ; Self-update: wait up to 10 s for a running copy to exit.
-  StrCpy $0 0
-  wait_old:
-    IfFileExists "$INSTDIR\@EXE@" 0 copy_files
+
+; A list has one path a line, from the app's folder on; an empty folder ends in "\".
+; Walk calls the function in $R1 with each $Path of $List.
+!macro COMMON un
+Function ${un}Walk
+  ClearErrors
+  FileOpen $R2 $List r
+  ${If} ${Errors}
+    Return
+  ${EndIf}
+  ${Do}
     ClearErrors
-    Delete "$INSTDIR\@EXE@"
-    IfErrors 0 copy_files
-    IntOp $0 $0 + 1
-    IntCmp $0 40 still_open 0 still_open
+    FileReadUTF16LE $R2 $Path
+    ${If} ${Errors}
+      ${Break}
+    ${EndIf}
+    StrCpy $Path $Path -1
+    ${If} $Path != ""
+      Call $R1
+    ${EndIf}
+  ${Loop}
+  FileClose $R2
+FunctionEnd
+; $Failed is a file that cannot be replaced: a program that runs, or a file in use.
+Function ${un}Check
+  ${If} ${FileExists} "${FULL}"
+  ${AndIfNot} ${FileExists} "${FULL}\*.*"
+    ${GetFileAttributes} "${FULL}" "READONLY" $1
+    ${If} $1 == 1
+      SetFileAttributes "${FULL}" NORMAL
+    ${EndIf}
+    ; GENERIC_WRITE and DELETE, while others may have it open. Nothing is written.
+    StrCpy $R4 "${FULL}"
+    System::Call 'kernel32::CreateFileW(w R4, i 0x40010000, i 7, p 0, i 3, i 0, p 0) p .r1'
+    ${If} $1 = -1
+      StrCpy $Failed $Path
+    ${Else}
+      System::Call 'kernel32::CloseHandle(p r1)'
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+; Folders that are empty now.
+Function ${un}Prune
+  RMDir "${FULL}"
+  StrCpy $1 "$Path"
+  ${Do}
+    ${GetParent} "$1" $1
+    ${If} $1 == ""
+      ${Break}
+    ${EndIf}
+    RMDir "$INSTDIR\$1"
+  ${Loop}
+FunctionEnd
+!macroend
+!insertmacro COMMON ""
+!insertmacro COMMON "un."
+!macro EACH un list function
+  StrCpy $List "$PLUGINSDIR\${list}"
+  GetFunctionAddress $R1 ${un}${function}
+  Call ${un}Walk
+!macroend
+!define Each "!insertmacro EACH ''"
+!define un.Each "!insertmacro EACH 'un.'"
+
+; Of the old version's list, only what is in the app's folder.
+Function Keep
+  ClearErrors
+  GetFullPathName $1 "${FULL}"
+  StrLen $2 "$INSTDIR\"
+  StrCpy $1 $1 $2
+  ${If} $1 == "$INSTDIR\"
+    FileWriteUTF16LE $R3 "$Path$\n"
+  ${EndIf}
+FunctionEnd
+Function SetAside
+  ${If} $Failed == ""
+  ${AndIf} ${FileExists} "${FULL}"
+  ${AndIfNot} ${FileExists} "${FULL}\*.*"
+    ${GetParent} "${OLD}\$Path" $1
+    CreateDirectory $1
+    ClearErrors
+    Rename "${FULL}" "${OLD}\$Path"
+    ${If} ${Errors}
+      StrCpy $Failed $Path
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+Function PutIn
+  ${If} $Failed == ""
+    StrCpy $1 $Path 1 -1
+    ${If} $1 == "\"
+      CreateDirectory "${FULL}"
+    ${Else}
+      ${GetParent} "${FULL}" $1
+      CreateDirectory $1
+      ClearErrors
+      Rename "${NEW}\$Path" "${FULL}"
+      ${If} ${Errors}
+        StrCpy $Failed $Path
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+Function TakeOut
+  ${IfNot} ${FileExists} "${NEW}\$Path"
+    Rename "${FULL}" "${NEW}\$Path"
+  ${EndIf}
+FunctionEnd
+Function PutBack
+  ${If} ${FileExists} "${OLD}\$Path"
+    ${GetParent} "${FULL}" $1
+    CreateDirectory $1
+    ClearErrors
+    Rename "${OLD}\$Path" "${FULL}"
+    ${If} ${Errors}
+      StrCpy $Lost $Path
+    ${EndIf}
+  ${EndIf}
+FunctionEnd
+Function .onInstFailed
+  SetOutPath "$INSTDIR"
+  RMDir /r "${NEW}"
+  RMDir "$INSTDIR\.update"
+FunctionEnd
+
+Section "Install"
+  SetErrorLevel 3 ; until everything is in place
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\new" "files.list"
+  SetOutPath "$INSTDIR"
+  GetFullPathName $INSTDIR "$INSTDIR"
+  ; Unpack beside the old version, so that a full disk changes nothing.
+  RMDir /r "$INSTDIR\.update"
+  SetOutPath "${NEW}"
+  File /r "stage\*.*"
+  File "/oname=${LIST}" "files.list"
+  WriteUninstaller "${NEW}\Uninstall.exe"
+  SetOutPath "$INSTDIR"
+  ; An installer before 0.7.0 has left no list: what it had and this has not, stays.
+  FileOpen $R3 "$PLUGINSDIR\old" w
+  StrCpy $List "$INSTDIR\${LIST}"
+  GetFunctionAddress $R1 Keep
+  Call Walk
+  FileClose $R3
+  ; Self-update: wait up to 10 s for a running copy to exit.
+  StrCpy $Tries 0
+  StrCpy $Lost ""
+  ${Do}
+    StrCpy $Failed ""
+    ${Each} old Check
+    ${Each} new Check
+    ${If} $Failed == ""
+      ${Each} old SetAside
+      ${Each} new SetAside
+      ${Each} old Prune
+      ${Each} new PutIn
+      ${If} $Failed == ""
+        ${Break}
+      ${EndIf}
+      ; Half of an update is worse than none.
+      ${Each} new TakeOut
+      ${Each} new Prune
+      ${Each} new PutBack
+      ${Each} old PutBack
+      ${If} $Lost != ""
+        ${Break}
+      ${EndIf}
+      RMDir /r "${OLD}"
+    ${EndIf}
+    IntOp $Tries $Tries + 1
+    ${If} $Tries > 40
+      ${Break}
+    ${EndIf}
     Sleep 250
-    Goto wait_old
-  still_open:
-    ; Half of an update is worse than none.
-    SetErrorLevel 3
-    Abort "@NAME@ is still running. Quit it and start this again."
-  copy_files:
-  File /r "@STAGE@\*.*"
-  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ${Loop}
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/LAUNCH" $0
+  ${If} ${Errors}
+    StrCpy $0 ""
+  ${Else}
+    StrCpy $0 "launch"
+  ${EndIf}
+  ${If} $Failed != ""
+    StrCpy $2 $Failed
+    ; The old version is whole. It quit for this update: start it again.
+    StrCpy $Failed ""
+    StrCpy $Path "@EXE@"
+    Call Check
+    ${If} $0 == "launch"
+    ${AndIf} $Failed == ""
+      Exec "$\"$INSTDIR\@EXE@$\""
+    ${EndIf}
+    Abort "$2 cannot be replaced, so nothing was changed. Quit @NAME@ and start this again."
+  ${EndIf}
+  RMDir /r "$INSTDIR\.update"
   ; An installer of another kind keeps its entry under the app's name: one entry is enough for one folder.
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@" "InstallLocation"
   StrCmp $1 "$INSTDIR" 0 +2
@@ -48,31 +235,38 @@ Section "Install"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "QuietUninstallString" "$\"$INSTDIR\Uninstall.exe$\" /S"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoRepair" 1
-  ${GetParameters} $1
-  ${GetOptions} $1 "/LAUNCH" $2
-  IfErrors no_launch
-    Exec '"$INSTDIR\@EXE@"'
-  no_launch:
+  SetErrorLevel 0
+  ${If} $0 == "launch"
+    Exec "$\"$INSTDIR\@EXE@$\""
+  ${EndIf}
 SectionEnd
+
+Function un.Remove
+  Delete "${FULL}"
+FunctionEnd
 Section "Uninstall"
-  StrCpy $0 0
-  wait_uninst:
-    IfFileExists "$INSTDIR\@EXE@" 0 do_uninst
-    ClearErrors
-    Delete "$INSTDIR\@EXE@"
-    IfErrors 0 do_uninst
-    IntOp $0 $0 + 1
-    IntCmp $0 40 still_open 0 still_open
+  ; Its own list, not the one in the folder: only what was installed goes.
+  InitPluginsDir
+  File "/oname=$PLUGINSDIR\new" "uninstall.list"
+  StrCpy $Tries 0
+  ${Do}
+    StrCpy $Failed ""
+    ${un.Each} new Check
+    ${If} $Failed == ""
+      ${Break}
+    ${EndIf}
+    IntOp $Tries $Tries + 1
+    ${If} $Tries > 40
+      SetErrorLevel 3
+      Abort "$Failed is in use, so nothing was removed. Quit @NAME@ and start this again."
+    ${EndIf}
     Sleep 250
-    Goto wait_uninst
-  still_open:
-    SetErrorLevel 3
-    Abort "@NAME@ is still running. Quit it and start this again."
-  do_uninst:
+  ${Loop}
   Delete "$SMPROGRAMS\@NAME@\@NAME@.lnk"
   RMDir "$SMPROGRAMS\@NAME@"
-  ; Only what was installed: the folder may hold files of the user.
-@REMOVE@
+  ${un.Each} new Remove
+  ${un.Each} new Prune
+  Delete "$INSTDIR\${LIST}"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@"
