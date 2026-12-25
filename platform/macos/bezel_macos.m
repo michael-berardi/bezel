@@ -155,6 +155,12 @@ static BOOL BZFlag(NSDictionary *o, NSString *key, BOOL fallback)
 - (BOOL)canBecomeMainWindow { return YES; }
 @end
 
+/* How long an app that refused `quit-requested` may take to quit at the end of
+ * the session, in seconds. macOS itself gives up after about a minute. */
+#ifndef BEZEL_SESSION_WAIT
+#define BEZEL_SESSION_WAIT 20
+#endif
+
 /* A web view that keeps file drags for the app: the page gets their paths. */
 @interface BezelDropView : WKWebView {
     BOOL _hasDragPos;
@@ -169,6 +175,7 @@ static BOOL BZFlag(NSDictionary *o, NSString *key, BOOL fallback)
 @property(nonatomic, readonly) BOOL headless;
 @property(nonatomic, readonly) BOOL started;
 @property(nonatomic, readonly) BOOL stopping;
+@property(nonatomic, readonly) BOOL sessionEnds; /* macOS waits for the app before a logout, restart or shutdown */
 @property(nonatomic, readonly) NSString *appName;
 @property(nonatomic, readonly) NSWindow *window;
 @property(nonatomic, readonly) WKWebView *webView;
@@ -648,6 +655,11 @@ static void BZDropBlobs(uint32_t serial)
     _stopping = YES;
     _exitCode = code;
     BZStopInstanceListener();
+    if (_sessionEnds) { /* AppKit waits for this answer, then calls exit() */
+        _sessionEnds = NO;
+        [NSApp replyToApplicationShouldTerminate:YES];
+        return;
+    }
     [NSApp stop:nil];
     /* -stop: only takes effect after an event has been handled. */
     [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
@@ -684,20 +696,32 @@ static void BZDropBlobs(uint32_t serial)
  * host program gets to clean up. */
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)app
 {
+    /* "Cancel" would also cancel a logout, restart or shutdown. */
+    BOOL session = [NSAppleEventManager.sharedAppleEventManager.currentAppleEvent
+                       attributeDescriptorForKeyword:kAEQuitReason] != nil;
     BezelPane *main = [self paneNamed:@"main"];
     if (main) {
-        if ([self notify:main event:@"quit-requested" detail:@{} page:NO])
-            return NSTerminateCancel;
+        if ([self notify:main event:@"quit-requested"
+                  detail:@{ @"session" : session ? @YES : @NO } page:NO]) {
+            if (!session) return NSTerminateCancel;
+            if (_stopping) return NSTerminateNow; /* it has quit already */
+            /* The app sees to its things and then calls bezel_quit. */
+            _sessionEnds = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                         BEZEL_SESSION_WAIT * NSEC_PER_SEC),
+                           dispatch_get_main_queue(), ^{
+                if (!self->_sessionEnds) return;
+                self->_sessionEnds = NO;
+                [NSApp replyToApplicationShouldTerminate:NO];
+            });
+            return NSTerminateLater;
+        }
         if (main->closeGuard) {
             [self notify:main event:@"close-requested" detail:@{} page:YES];
             return NSTerminateCancel;
         }
     }
-    /* "Cancel" would also cancel a logout, restart or shutdown, so then let
-     * AppKit call exit(); atexit handlers still run. */
-    if ([NSAppleEventManager.sharedAppleEventManager.currentAppleEvent
-            attributeDescriptorForKeyword:kAEQuitReason])
-        return NSTerminateNow;
+    if (session) return NSTerminateNow; /* AppKit calls exit(); atexit handlers still run */
     [self stopWithCode:BEZEL_EXIT_OK];
     return NSTerminateCancel;
 }

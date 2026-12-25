@@ -73,6 +73,21 @@ static NSMenuItem *menu_item(NSString *menu, NSString *title)
     return nil;
 }
 
+static int never_quits(const char *window, const char *event, const char *json, void *ctx)
+{
+    if (strcmp(event, "quit-requested")) return 0;
+    CHECK(!strcmp(json, "{\"session\":true}"));
+    return 1;
+}
+static int tidy_first(const char *window, const char *event, const char *json, void *ctx)
+{
+    if (!never_quits(window, event, json, ctx)) return 0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2),
+                   dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{ puts("tidied"); bezel_quit(0); });
+    return 1;
+}
+static void said_goodbye(void) { puts("goodbye"); }
+
 static void answer_later(uint64_t ticket, int ms, NSString *json, BOOL ok)
 {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ms * NSEC_PER_MSEC),
@@ -749,8 +764,11 @@ int main(int argc, char **argv)
                 "const left = await bezel.invoke('waiting'), b = await bezel.invoke('footprints');"
                 "if (left || b[0] - a[0] > 16) throw new Error('left ' + left + ', MB ' + a + ' then ' + b);"
                 "return [a, b].map(x => x.map(Math.round))", NULL, 120000);
-        if (!strcmp(mode, "logout")) { /* what loginwindow sends */
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        if (!strncmp(mode, "logout", 6)) { /* what loginwindow sends; logout-tidy: quits a little later, logout-never: does not */
+            if (mode[6]) bezel_set_window_handler(!strcmp(mode, "logout-tidy") ? tidy_first : never_quits, NULL);
+            if (!strcmp(mode, "logout-tidy")) atexit(said_goodbye);
+            /* from a timer: inside a block of the main queue, that queue would stand still while macOS waits */
+            [NSTimer scheduledTimerWithTimeInterval:1 repeats:NO block:^(NSTimer *timer) {
                 NSAppleEventDescriptor *quit = [NSAppleEventDescriptor
                     appleEventWithEventClass:kCoreEventClass eventID:kAEQuitApplication
                             targetDescriptor:NSAppleEventDescriptor.currentProcessDescriptor
@@ -758,7 +776,7 @@ int main(int argc, char **argv)
                 [quit setAttributeDescriptor:[NSAppleEventDescriptor descriptorWithTypeCode:kAEReallyLogOut]
                                   forKeyword:kAEQuitReason];
                 [quit sendEventWithOptions:NSAppleEventSendNoReply timeout:1 error:NULL];
-            });
+            }];
             bezel_run(&cfg, NULL, NULL, NULL, 8000);
             puts("still here");
             return 0;

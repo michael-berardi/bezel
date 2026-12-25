@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.6.1 - 2026-12-25
+
+- **A Mac app that tidies up before it quits no longer stops a logout, restart or shutdown.** An app that refused `quit-requested` and called `bezel_quit` a moment later told macOS to call the logout off. macOS now waits for it, up to 20 seconds. The event says with `session` whether the whole session ends.
+
 ## 0.6.0 - 2026-12-25
 
 A Mac app can now do what a desktop app is expected to do, and be shipped as a signed `.app`, without a Rust toolchain.

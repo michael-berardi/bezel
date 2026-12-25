@@ -11,7 +11,7 @@ tmp=$(mktemp -d /tmp/bezel-desktop.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-clang -g -O1 -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-overlength-strings -Iplatform \
+clang -g -O1 -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-overlength-strings -DBEZEL_SESSION_WAIT=2 -Iplatform \
     -framework Cocoa -framework WebKit -framework JavaScriptCore -framework UniformTypeIdentifiers \
     -o "$tmp/desktop" tests/desktop_macos.m
 checks=$("$tmp/desktop" api 2>"$tmp/log") || { cat "$tmp/log"; exit 1; }
@@ -46,6 +46,11 @@ got=$("$tmp/desktop" blob_bounds 2>"$tmp/log") || { cat "$tmp/log"; exit 1; }
 [[ $(grep -c 'closed once' "$tmp/log") == 1 ]] || { cat "$tmp/log"; fail 'close handler'; }
 got=$("$tmp/desktop" logout 2>"$tmp/log") || { cat "$tmp/log"; exit 1; }
 [[ -z $got ]] || fail 'a logout was cancelled'
+got=$("$tmp/desktop" logout-tidy 2>"$tmp/log") || { cat "$tmp/log"; exit 1; }
+[[ $got == $'tidied\ngoodbye' ]] || { cat "$tmp/log"; fail "a logout did not wait for the app: <$got>"; }
+got=$("$tmp/desktop" logout-never 2>"$tmp/log") || true
+[[ $got == 'still here' ]] || { cat "$tmp/log"; fail "an app that does not quit at a logout: <$got>"; }
+echo 'PASS logout: macOS waits for an app that wants to tidy up first, but not for ever'
 echo 'PASS close: names and tickets are reused safely, handlers may close again, and a logout goes through'
 
 mkdir -p "$tmp/app/web"

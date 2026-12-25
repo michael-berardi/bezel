@@ -280,10 +280,13 @@ The page of a window with `window:control` gets these with
 | `close-requested` | sent to the page only with `closeGuard` |
 | `reopen` | `visible`; a click on the Dock icon, main window with `window:control` |
 | `tray-click` | `button`: `"left"` or `"right"`; main window |
-| `closed`, `quit-requested` | native only |
+| `closed` | native only |
+| `quit-requested` | native only, `session`: a logout, restart or shutdown |
 | `web-process-gone` | native only, `recovered` |
 
 A handler returns nonzero to refuse `close-requested` or `quit-requested`.
+To tidy up first, refuse `quit-requested` and call `bezel_quit` when that is done.
+With `session`, macOS waits up to 20 seconds for it, and then calls the logout off.
 A page with `window:close-guard` refuses with `setCloseGuard`, then calls `destroy` when it is ready.
 Closing the main window ends the app. A click on the Dock icon shows a hidden main
 window again; a native handler that returns nonzero for `reopen` does that itself.
