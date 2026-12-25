@@ -16,6 +16,7 @@ Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed
 - An update on Windows replaces all files of the app or none, and takes away files that the new version no longer has. It also takes over from a setup program made by Tauri.
 - A menu's shortcuts work on Windows while the page has the keyboard. The browser's own, such as F5 and Ctrl+P, do nothing unless `devtools` is on.
 - Setup programs are not signed yet; sign them with your own certificate.
+- The comparison with Tauri 2 is measured again on this version. The window still opens in a little more than half the time. A Bezel app now uses about 6 MB (8%) more memory than the same app in Tauri; with 0.4.8 it was the same.
 
 ## 0.6.2 - 2026-12-25
 

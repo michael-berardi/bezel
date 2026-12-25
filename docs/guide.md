@@ -26,7 +26,7 @@ bezel run myapp                                   # Interactive native desktop w
 bezel run myapp --headless \
   --eval "await window.bezel.invoke('ping', {n: 21})" \
   --screenshot /tmp/myapp.png                     # Deterministic agent verification
-bezel build --release -o myapp_bin myapp          # Single ~320 KiB standalone native binary
+bezel build --release -o myapp_bin myapp          # Single ~360 KiB standalone native binary
 ```
 
 ### Mirror: a disposable, effect-denied twin
@@ -126,18 +126,18 @@ See [Desktop features](desktop.md). For a signed `.app`, an AppImage or a Window
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
-Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-23 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
+Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-25 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
 
-| Metric <!-- audit: older Clack --> | **Bezel 0.4.8 (Clack 0.6.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
+| Metric | **Bezel 0.7.0 (Clack 0.9.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
 |---|---:|---:|---|
-| First release build, empty cache | **2.01 s** *(1.90–2.20 s, n=3)* | 82.9 s *(79.97–95.63 s, n=3)* | **41× faster** |
-| Release rebuild after a page edit | **1.83 s** *(1.36–2.00 s, n=5)* | 45.8 s *(45.13–49.35 s, n=5)* | **25× faster** |
-| Standalone binary, as built | **271.6 KiB** | 3.8 MiB | **14× smaller** |
-| Build files in the project after the first build | **0 B** *(plus 469.7 KiB in one cache shared by all projects)* | 945.8 MiB | **No `target/`** |
-| Launch to window on screen | **88 ms** *(75–127 ms, n=30)* | 167 ms *(146–222 ms, n=30)* | **Bezel takes 0.53× the time** *(95% interval 0.50–0.56)* |
-| Launch to first text on the page | 253 ms *(174–372 ms, n=30)* | 260 ms *(174–322 ms, n=30)* | No clear difference: 0.97× the time *(0.72–1.29)* |
-| Memory with the window open | 70.9 MiB *(n=30)* | 71.3 MiB *(n=30)* | About the same |
-| Cold headless WebView + JS↔IPC round trip | 240 ms *(n=5)* | Not built in | |
+| First release build, empty cache | **1.51 s** *(1.51–1.93 s, n=3)* | 65.1 s *(64.72–66.05 s, n=3)* | **42× faster** |
+| Release rebuild after a page edit | **1.62 s** *(1.48–1.70 s, n=5)* | 45.3 s *(44.47–46.15 s, n=5)* | **27× faster** |
+| Standalone binary, as built | **362.7 KiB** | 3.8 MiB | **10× smaller** |
+| Build files in the project after the first build | **0 B** *(plus 995.7 KiB in one cache shared by all projects)* | 944.4 MiB | **No `target/`** |
+| Launch to window on screen | **113 ms** *(92–185 ms, n=30)* | 202 ms *(169–245 ms, n=30)* | **Bezel takes 0.56× the time** *(95% interval 0.52–0.64)* |
+| Launch to first text on the page | 290 ms *(222–444 ms, n=30)* | 279 ms *(199–335 ms, n=30)* | No clear difference: 1.04× the time *(0.92–1.24)* |
+| Memory with the window open | 83.1 MiB *(n=30)* | 77.2 MiB *(n=30)* | Bezel uses 1.08× the memory *(1.07–1.09)* |
+| Cold headless WebView + JS↔IPC round trip | 235 ms *(n=5)* | Not built in |  |
 
 How it was measured:
 
@@ -150,14 +150,14 @@ How it was measured:
 - "Window on screen" is when macOS lists the window. At that point both windows are still empty: Bezel's has the page's background colour, and the text follows. "First text" is the page's own first contentful paint.
 - Bezel's early window needs a background colour it can read from the page. See [When the window appears](#when-the-window-appears-macos).
 - Memory is the macOS footprint of the app plus its WebKit helper processes, three seconds after the window appears. A sample that misses a process is rejected.
-- The Mac was in normal use (load average 5.2–16.6).
+- The Mac was in normal use (load average 5.1–10.7).
 
 ### Architectural Comparison: Bezel vs. Tauri 2, Electron & egui
 
 | Dimension | **Bezel (Clack)** | **Tauri 2 (Rust)** | **Electron (Chromium+Node)** | **egui / eframe (Rust)** |
 |---|---|---|---|---|
 | WebView / Renderer | Native OS (`WKWebView` / `WebKit2GTK` / `WebView2`) | Native OS | Bundled Chromium + Node.js | Immediate-mode OpenGL |
-| Backend toolchain | Clack (`2.1–3.4 s` release builds, shared CAS) | Rust/Cargo (418 packages in the starter's lock file, per-project `target/`) | Node.js / npm | Rust/Cargo (`target/`) |
+| Backend toolchain | Clack (`1.5–1.9 s` release builds, shared CAS) | Rust/Cargo (418 packages in the starter's lock file, per-project `target/`) | Node.js / npm | Rust/Cargo (`target/`) |
 | Asset transport | Zero-HTTP `bezel://app/` in-memory | Custom protocol | `file://` or local server | Native draw calls |
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
