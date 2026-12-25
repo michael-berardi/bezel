@@ -4,7 +4,7 @@
 #[axiom] extern "C" fn bezel_write_bundle(dst: String, config: String, manifest: String) -> i64;
 
 pub fn help() {
-    println!("Bezel {} · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--release] [--no-bundle] [-o <out>] <dir>\n  bezel update [--check | --skip | --rollback | --auto on|off|status | --notify on|off|status]\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>", crate::version());
+    println!("Bezel {} · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--target <triple>] [--release] [--no-bundle] [-o <out>] <dir>\n  bezel bundle [--target <triple>] [--release] [-o <out>] <dir>\n  bezel update [--check | --skip | --rollback | --auto on|off|status | --notify on|off|status]\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>", crate::version());
 }
 
 // Ask the compiler that `bezel build` will use, so the report cannot go stale.
@@ -42,17 +42,30 @@ pub fn scaffold(dir: String) -> i32 {
     0
 }
 
-fn stage_sources(home: String, tmp: String) -> bool {
-    let mut backend = "platform/linux/bezel_linux.c";
-    if std::env::os() == "macos" { backend = "platform/macos/bezel_macos.m"; }
-    if std::env::os() == "windows" { backend = "platform/windows/bezel_win.c"; }
+fn target_os(triple: String) -> String {
+    if triple == "" { return std::env::os(); }
+    if triple.contains("windows") { return "windows"; }
+    if triple.contains("darwin") || triple.contains("apple") { return "macos"; }
+    if triple.contains("linux") { return "linux"; }
+    std::env::os()
+}
+
+fn stage_sources(home: String, tmp: String, os: String) -> bool {
     let mut files: Vec<String> = Vec::new();
     files.push("clack.toml");
     files.push("src/main.cl");
     files.push("src/desktop.cl");
     files.push("platform/bezel_platform.h");
     files.push("platform/bezel_update.h");
-    files.push(backend);
+    if os == "macos" {
+        files.push("platform/macos/bezel_macos.m");
+    } else if os == "windows" {
+        files.push("platform/windows/bezel_win.c");
+        files.push("platform/windows/webview2_shim.h");
+        files.push("platform/windows/webview2/WebView2.h");
+    } else {
+        files.push("platform/linux/bezel_linux.c");
+    }
     for file in files {
         let src = crate::join(home.clone(), file.clone());
         let dst = crate::join(tmp.clone(), file);
@@ -61,7 +74,7 @@ fn stage_sources(home: String, tmp: String) -> bool {
     // Built apps get no updater and none of the code that builds.
     let none = "pub fn command(args: Vec<String>) -> i32 { 1 }\npub fn before() {}\npub fn after(quiet: bool, ok: bool) {}\n";
     let build = "pub fn help() {}\npub fn doctor(json: bool) {}\npub fn scaffold(dir: String) -> i32 { 1 }\npub fn settings(source: String) -> String { source }\npub fn problem(source: String) -> String { source }\n" +
-        "pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String) -> i32 { 1 }\n";
+        "pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String, triple: String) -> i32 { 1 }\n";
     if std::fs::write(crate::join(tmp.clone(), "src/update.cl"), none).is_err() || std::fs::write(crate::join(tmp.clone(), "src/build.cl"), build).is_err() ||
        std::fs::write(crate::join(tmp.clone(), "src/bundle.cl"), "// Not in an app.\n").is_err() { return false; }
     std::fs::copy(crate::join(home, "platform/bezel_clack_bridge.c"), crate::join(tmp, "platform/bridge_impl.h")).is_ok()
@@ -69,11 +82,18 @@ fn stage_sources(home: String, tmp: String) -> bool {
 
 // Give each translation unit a private, generated filename. App paths never
 // enter TOML or overwrite the staged SDK, even with matching basenames.
-fn stage_native(root: String, tmp: String, app: crate::App, release: bool) -> String {
-    let own = app.sources.len() == 0 && app.clack.len() == 0;
+fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: String, win_res: String, win_gui: bool) -> String {
+    if win_gui {
+        let program = crate::join(tmp.clone(), "src/main.cl");
+        let source = std::fs::read_to_string(program.clone()).unwrap_or("");
+        if std::fs::write(program, "#![windows_subsystem = \"windows\"]\n" + source).is_err() {
+            return "cannot set Windows GUI subsystem";
+        }
+    }
+    let own = app.sources.len() == 0 && app.win_sources.len() == 0 && app.clack.len() == 0;
     // Only Bezel's own code is compiled for size, never the app's.
-    let small = own && release && std::env::os() == "macos";
-    if own && !small && app.frameworks == "" && app.libs == "" && app.updates == "" { return ""; }
+    let small = own && release && os == "macos";
+    if own && !small && app.frameworks == "" && app.libs == "" && app.win_libs == "" && app.updates == "" && win_res == "" { return ""; }
     let file = crate::join(tmp.clone(), "clack.toml");
     let mut project = std::fs::read_to_string(file.clone()).unwrap_or("");
     if project == "" { return "cannot read SDK clack.toml"; }
@@ -119,19 +139,48 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool) -> St
         units.push_str(crate::quote(unit) + ", ");
         index += 1;
     }
-    if units != "" {
+    let mut win_units = String::new();
+    for path in app.win_sources {
+        let mut src = root.clone();
+        for part in path.split("/") {
+            src = crate::join(src, part);
+            if crate::kind(src.clone()) < 1 { return "missing or unsafe native source: " + path; }
+        }
+        let unit = format!("plugin_w_{}.c", index);
+        if crate::kind(src.clone()) != 1 || std::fs::copy(src, crate::join(tmp.clone(), unit.clone())).is_err() {
+            return "cannot copy native source: " + path;
+        }
+        win_units.push_str(crate::quote(unit) + ", ");
+        index += 1;
+    }
+    if units != "" || win_units != "" {
         project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_HAS_APP_PLUGIN=1\", ");
+    }
+    if units != "" {
         project = project.replace("\nc_sources = [", "\nc_sources = [" + units);
+    }
+    if win_units != "" {
+        project = project.replace("\nwindows_c_sources = [", "\nwindows_c_sources = [" + win_units);
     }
     project = project.replace("\nmacos_frameworks = [", "\nmacos_frameworks = [" + app.frameworks);
     project = project.replace("\nlink_libs = [", "\nlink_libs = [" + app.libs);
+    let mut wlibs = app.win_libs;
+    if win_res != "" { wlibs.push_str(crate::quote(win_res) + ", "); }
+    if wlibs != "" {
+        project = project.replace("\nwindows_link_libs = [", "\nwindows_link_libs = [" + wlibs);
+    }
     if std::fs::write(file, project).is_err() { return "cannot write native clack.toml"; }
     ""
 }
 
-fn compile_app(home: String, tmp: String, root: String, app: crate::App, config: String, manifest: String, out: String, release: bool, minimum: String) -> i32 {
-    if !stage_sources(home, tmp.clone()) { return crate::fail("missing Bezel source SDK; set BEZEL_HOME to the Bezel checkout"); }
-    let error = stage_native(root, tmp.clone(), app, release);
+fn compile_app(home: String, tmp: String, root: String, app: crate::App, config: String, manifest: String, out: String, release: bool, minimum: String, os: String, triple: String, b: crate::bundle::Bundle, win_gui: bool) -> i32 {
+    if !stage_sources(home.clone(), tmp.clone(), os.clone()) { return crate::fail("missing Bezel source SDK; set BEZEL_HOME to the Bezel checkout"); }
+    let mut win_res = String::new();
+    if os == "windows" {
+        win_res = crate::bundle::make_win_resources(b, home.clone(), root.clone(), app.name.clone(), app.version.clone(), tmp.clone());
+        if win_res.starts_with("!") { return crate::fail(win_res.slice(1, win_res.len())); }
+    }
+    let error = stage_native(root, tmp.clone(), app, release, os, win_res, win_gui);
     if error != "" { return crate::fail(error); }
     let path = crate::join(tmp.clone(), "platform/bezel_clack_bridge.c");
     if unsafe { bezel_write_bundle(path, config, manifest) } != 0 { return crate::fail("cannot write embedded assets"); }
@@ -143,6 +192,10 @@ fn compile_app(home: String, tmp: String, root: String, app: crate::App, config:
         compiler = "/usr/bin/env";
     }
     argv.push("build");
+    if triple != "" {
+        argv.push("--target");
+        argv.push(triple);
+    }
     if release { argv.push("--release"); }
     argv.push("-o");
     argv.push(out.clone());
@@ -168,17 +221,30 @@ fn build_bundle(root: String, app: crate::App, tmp: String, out: String, b: crat
     0
 }
 
-pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String) -> i32 {
+pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String, triple: String) -> i32 {
+    let os = target_os(triple.clone());
     let mut b = crate::bundle::read(source);
-    if b.wanted && std::env::os() != "macos" && !plain { eprintln!("bezel: [bundle] makes an app on macOS only; building the program"); }
-    if plain || std::env::os() != "macos" { b.wanted = false; }
+    let can_bundle = os == "macos" || os == "windows";
+    if b.wanted && !can_bundle && !plain { eprintln!("bezel: [bundle] is supported on macOS and Windows; building the program"); }
+    if plain || !can_bundle { b.wanted = false; }
     let mut out = target;
-    if out == "" { out = if b.wanted { app.name.clone() + ".app" } else { "bezel-app" }; }
+    if out == "" {
+        if b.wanted && os == "macos" { out = app.name.clone() + ".app"; }
+        else if b.wanted && os == "windows" { out = app.name.clone() + "-" + app.version.clone() + "-setup.exe"; }
+        else if os == "windows" { out = "bezel-app.exe"; }
+        else { out = "bezel-app"; }
+    }
     b.agent = !app.dock;
     if b.wanted {
-        let why = crate::bundle::problem(b.clone(), root.clone(), app.name.clone(), app.version.clone(), app.media);
-        if why != "" { return crate::fail(why); }
-        if !out.ends_with(".app") { return crate::fail("[bundle] makes an app: -o must end in .app, or use --no-bundle"); }
+        if os == "macos" {
+            let why = crate::bundle::problem(b.clone(), root.clone(), app.name.clone(), app.version.clone(), app.media);
+            if why != "" { return crate::fail(why); }
+            if !out.ends_with(".app") { return crate::fail("[bundle] makes an app: -o must end in .app, or use --no-bundle"); }
+        } else if os == "windows" {
+            let why = crate::bundle::problem_windows(b.clone(), root.clone(), app.name.clone(), app.version.clone());
+            if why != "" { return crate::fail(why); }
+            if !out.ends_with(".exe") { return crate::fail("[bundle] on Windows makes an installer: -o must end in .exe, or use --no-bundle"); }
+        }
         let parent = std::path::parent(out.clone());
         let folder = std::fs::canonicalize(if parent == "" { "." } else { parent });
         if folder == "" { return crate::fail("no such folder: " + std::path::parent(out)); }
@@ -195,11 +261,25 @@ pub fn app(root: String, app: crate::App, config: String, manifest: String, targ
     let tmp = crate::stage_dir();
     if tmp == "" { return crate::fail("cannot create private staging directory"); }
     let mut code = 0;
-    if b.wanted {
+    if b.wanted && os == "macos" {
         let program = crate::join(tmp.clone(), "program");
-        code = compile_app(sdk, tmp.clone(), root.clone(), app.clone(), config, manifest, program.clone(), release, b.minimum.clone());
+        code = compile_app(sdk, tmp.clone(), root.clone(), app.clone(), config, manifest, program.clone(), release, b.minimum.clone(), os, triple, b.clone(), false);
         if code == 0 { code = build_bundle(root, app, tmp.clone(), out.clone(), b, program); }
-    } else { code = compile_app(sdk, tmp.clone(), root, app, config, manifest, out.clone(), release, ""); }
+    } else if b.wanted && os == "windows" {
+        let program = crate::join(tmp.clone(), "program.exe");
+        code = compile_app(sdk.clone(), tmp.clone(), root.clone(), app.clone(), config, manifest, program.clone(), release, "", os, triple, b.clone(), true);
+        if code == 0 {
+            let work = crate::join(tmp.clone(), "bundle");
+            if std::fs::create_dir_all(work.clone()).is_err() {
+                code = crate::fail("cannot create private staging directory");
+            } else {
+                let why = crate::bundle::assemble_windows(b, sdk, root, app.name, app.version, program, work, out.clone());
+                if why != "" { code = crate::fail(why); }
+            }
+        }
+    } else {
+        code = compile_app(sdk, tmp.clone(), root, app, config, manifest, out.clone(), release, "", os, triple, b, false);
+    }
     std::fs::remove_dir_all(tmp);
     if code == 0 { println!("Built {}", out); }
     code

@@ -208,7 +208,7 @@ for built in "$B" "$bin"; do
     # below a step when `center` and `level` added 662.) An app: 304 KiB; 0.4.9 made
     # one of 317 KB. 14 KB of it is the table that reads decimal numbers exactly.
     limit=311296
-    [[ $built != "$B" ]] || limit=484352
+    [[ $built != "$B" ]] || limit=517120
     [[ $(uname -s) != Darwin || $size -le $limit ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'

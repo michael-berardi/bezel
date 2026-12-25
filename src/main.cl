@@ -152,7 +152,7 @@ struct App {
     flags: i64, csp: String, mask: i64, caps: String, roots: String, root_list: String,
     native_commands: String, sources: Vec<String>, frameworks: String, libs: String,
     updates: String, window_options: String, single_instance: String, media: i64, setup: String,
-    web: String, clack: Vec<String>, dock: bool, error: String
+    web: String, clack: Vec<String>, dock: bool, win_sources: Vec<String>, win_libs: String, error: String
 }
 
 // Match the ASCII names understood by the platform and native linker.
@@ -212,7 +212,7 @@ fn parse_config(source: String) -> App {
         flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]",
         native_commands: "", sources: Vec::new(), frameworks: "", libs: "", updates: "",
         window_options: "", single_instance: "", media: 0, setup: "",
-        web: "web", clack: Vec::new(), dock: true, error: "" };
+        web: "web", clack: Vec::new(), dock: true, win_sources: Vec::new(), win_libs: "", error: "" };
     let mut section = String::new();
     let mut seen = String::new();
     let mut sections = String::new();
@@ -363,17 +363,17 @@ fn parse_config(source: String) -> App {
             if key == "transparent" && raw == "true" { app.flags = app.flags | 4; }
             if key == "vibrancy" && raw == "true" { app.flags = app.flags | 8; }
         } else if field == "[security]capabilities" || field == "[security]fs_roots" ||
-                  field == "[native]c_sources" || field == "[native]clack_sources" || field == "[native]macos_frameworks" || field == "[native]link_libs" {
+                  field == "[native]c_sources" || field == "[native]windows_c_sources" || field == "[native]clack_sources" || field == "[native]macos_frameworks" || field == "[native]link_libs" || field == "[native]windows_link_libs" {
             if !v.is_array() { app.error = "expected string array: " + key; return app; }
             let mut i: usize = 0;
             while i < v.len() {
                 let val = v.at(i).unwrap().as_str().unwrap_or("");
-                if key == "c_sources" {
+                if key == "c_sources" || key == "windows_c_sources" {
                     let path = relative(val.clone());
                     if val.ends_with("/") || (!path.ends_with(".c") && !path.ends_with(".m")) {
                         app.error = "invalid native source: " + val; return app;
                     }
-                    app.sources.push(path);
+                    if key == "windows_c_sources" { app.win_sources.push(path); } else { app.sources.push(path); }
                 } else if key == "clack_sources" {
                     let path = relative(val.clone());
                     let unit = std::path::stem(path.clone());
@@ -383,11 +383,12 @@ fn parse_config(source: String) -> App {
                     }
                     for other in app.clack.clone() { if std::path::stem(other) == unit { app.error = "two native sources with one name: " + val; return app; } }
                     app.clack.push(path);
-                } else if key == "macos_frameworks" || key == "link_libs" {
+                } else if key == "macos_frameworks" || key == "link_libs" || key == "windows_link_libs" {
                     if val.starts_with("-") || val.starts_with(".") || !valid_name(val.clone(), ".+") {
                         app.error = "invalid native library or framework: " + val; return app;
                     }
                     if key == "macos_frameworks" { app.frameworks.push_str(quote(val) + ", "); }
+                    else if key == "windows_link_libs" { app.win_libs.push_str(quote(val) + ", "); }
                     else { app.libs.push_str(quote(val) + ", "); }
                 } else if key == "fs_roots" {
                     let root = relative(val);
@@ -417,8 +418,15 @@ fn parse_config(source: String) -> App {
     app
 }
 
-fn metadata(app: App) -> String {
-    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":" + quote(version()) + ",\"os\":" + quote(std::env::os()) + ",\"arch\":" + quote(std::env::arch()) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
+fn metadata(app: App, triple: String) -> String {
+    let mut os = std::env::os();
+    let mut arch = std::env::arch();
+    if triple.contains("windows") { os = "windows"; }
+    else if triple.contains("linux") { os = "linux"; }
+    else if triple.contains("darwin") || triple.contains("apple") { os = "macos"; }
+    if triple.starts_with("x86_64") { arch = "x86_64"; }
+    else if triple.starts_with("aarch64") || triple.starts_with("arm64") { arch = "aarch64"; }
+    "{\"name\":" + quote(app.name) + ",\"version\":" + quote(app.version) + ",\"bezel\":" + quote(version()) + ",\"os\":" + quote(os) + ",\"arch\":" + quote(arch) + ",\"capabilities\":" + app.caps + ",\"fs_roots\":" + app.root_list + "}"
 }
 
 // read_dir returns sorted base names. Snapshot bytes once, so hashes, bundles
@@ -514,6 +522,7 @@ fn cli(args: Vec<String>) -> i32 {
     let mut cmd = "run";
     let mut dir = std::env::current_dir();
     let mut out = String::new();
+    let mut triple = String::new();
     let mut release = false;
     let mut plain = false;
     let mut source = String::new();
@@ -530,16 +539,18 @@ fn cli(args: Vec<String>) -> i32 {
         if args.len() < 3 { build::help(); return 2; }
         dir = args[2];
         if cmd == "new" && args.len() == 3 { return build::scaffold(dir); }
-        if cmd == "build" {
+        if cmd == "build" || cmd == "bundle" {
+            cmd = "build";
             dir = "";
             let mut i: usize = 2;
             while i < args.len() {
                 let arg = args[i];
                 if arg == "--release" { release = true; }
                 else if arg == "--no-bundle" { plain = true; }
+                else if arg == "--target" && i + 1 < args.len() { i += 1; triple = args[i]; }
                 else if arg == "-o" && i + 1 < args.len() { i += 1; out = args[i]; }
                 else if dir == "" && !arg.starts_with("-") { dir = arg; }
-                else { return fail("usage: bezel build [--release] [--no-bundle] [-o out] <dir>"); }
+                else { return fail("usage: bezel build [--target triple] [--release] [--no-bundle] [-o out] <dir>"); }
                 i += 1;
             }
             if dir == "" { return fail("missing app directory"); }
@@ -564,7 +575,7 @@ fn cli(args: Vec<String>) -> i32 {
     }
     let root = std::fs::canonicalize(dir);
     if root == "" { return fail("cannot resolve app directory"); }
-    let info = metadata(app.clone());
+    let info = metadata(app.clone(), triple.clone());
     unsafe { bezel_bridge_set_capabilities(app.mask, root.clone(), app.roots.clone(), info.clone(), app.native_commands.clone()); }
     if embedded {
         if app.updates != "" { unsafe { bezel_bridge_set_updates(app.name.clone(), app.updates.clone(), app.version.clone()); } }
@@ -590,7 +601,7 @@ fn cli(args: Vec<String>) -> i32 {
     if files.starts_with("!") { return fail(files); }
     let manifest = "{\"app\":" + info.clone() + ",\"capabilities\":" + app.caps.clone() + ",\"assets\":[" + files + "]}";
     if cmd == "inspect" { println!("{}", manifest); return 0; }
-    if cmd == "build" { return build::app(root, app, config, manifest, out, release, plain, source); }
+    if cmd == "build" { return build::app(root, app, config, manifest, out, release, plain, source, triple); }
     run_options(app, args, 3, false)
 }
 
