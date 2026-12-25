@@ -80,6 +80,8 @@ refuse() { # <what it says> <file>
 mkdir "$WORK/bad"
 ln -s nowhere "$WORK/bad/link"; refuse "a link to nothing" "a link to nothing"
 mkdir "$WORK/bad/in"; ln -s .. "$WORK/bad/in/up"; refuse "a link to a folder that it is in" "a loop"
+mkdir "$WORK/bad/a" "$WORK/bad/b"; ln -s ../b "$WORK/bad/a/to_b"; ln -s ../a "$WORK/bad/b/to_a"
+refuse "a link to a folder that it is in" "a loop of two"
 for odd in 'a*.txt' 'what?' 'a:b' 'end.' 'end ' 'nul.txt' 'COM1'; do
     echo x > "$WORK/bad/$odd"; refuse "Windows cannot have a file of this name" "$odd"
 done

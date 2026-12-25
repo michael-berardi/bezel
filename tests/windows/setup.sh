@@ -79,6 +79,16 @@ sleep 3
 check "after one that was cut off: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
 tree "$APP" > /tmp/after
 check "after one that was cut off: the old version is whole" cmp /tmp/whole /tmp/after
+# Without its lists nobody knows what to put back: nothing is touched.
+mkdir -p "$U/old"
+mv "$APP/App.exe" "$U/old/"
+touch "$U/busy"
+tree "$APP" > /tmp/before
+check "a cut-off update without its lists: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
+tree "$APP" > /tmp/after
+check "a cut-off update without its lists: what was set aside stays" cmp /tmp/before /tmp/after
+mv "$U/old/App.exe" "$APP/"
+rm -r "$U"
 # What an update that ended well could not delete is not the version before.
 mkdir -p "$APP/.update/old"
 echo ancient > "$APP/.update/old/App.exe"

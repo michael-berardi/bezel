@@ -34,6 +34,7 @@ Function ${un}Walk
   ClearErrors
   FileOpen $R2 $List r
   ${If} ${Errors}
+    StrCpy $Lost $List
     Return
   ${EndIf}
   ${Do}
@@ -145,7 +146,12 @@ Function TakeOut
   ${EndIf}
 FunctionEnd
 Function PutBack
-  ${If} ${FileExists} "${OLD}\$Path"
+  StrCpy $1 $Path 1 -1
+  ${If} $1 == "\"
+    ${If} $List == "$0old"
+      CreateDirectory "${FULL}"
+    ${EndIf}
+  ${ElseIf} ${FileExists} "${OLD}\$Path"
     ${GetParent} "${FULL}" $1
     CreateDirectory $1
     ClearErrors
@@ -162,6 +168,10 @@ FunctionEnd
   ${If} $1 = 0
     StrCpy $Failed "${LIST}"
   ${EndIf}
+  ; It has to be on the disk before any file moves.
+  System::Call 'kernel32::CreateFileW(w R5, i 0x40000000, i 7, p 0, i 3, i 0, p 0) p .r1'
+  System::Call 'kernel32::FlushFileBuffers(p r1)'
+  System::Call 'kernel32::CloseHandle(p r1)'
 !macroend
 !define SaveList "!insertmacro SAVELIST"
 ; Half of an update is worse than none: the old version again, from the lists $0new and $0old.
@@ -278,6 +288,7 @@ Section "Install"
   GetFunctionAddress $R1 Keep
   Call Walk
   FileClose $R3
+  StrCpy $Lost ""
   ${GetParameters} $0
   ClearErrors
   ${GetOptions} $0 "/LAUNCH" $0
@@ -294,7 +305,11 @@ Section "Install"
     ${If} $Failed == ""
       ${SaveList} old
       ${SaveList} new
+      ClearErrors
       FileOpen $1 "${BUSY}" w
+      ${If} ${Errors}
+        StrCpy $Failed "${LIST}"
+      ${EndIf}
       FileClose $1
       ${Each} old SetAside
       ${Each} new SetAside
