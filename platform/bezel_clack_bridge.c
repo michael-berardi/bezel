@@ -514,6 +514,18 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
                      shot.len ? shot.data : NULL, (int)timeout);
 }
 
+/* The end of the program. Threads of the app may still work: on Linux exit()
+ * would take down what C++ libraries have in static storage under them, and
+ * the app would end with a crash. It has had its quit events by now. */
+void bezel_bridge_leave(int64_t code) {
+#if defined(__linux__) && !defined(__SANITIZE_ADDRESS__)
+    fflush(NULL);
+    _exit((int)code);
+#else
+    (void)code;
+#endif
+}
+
 /* Where an app in a bundle keeps its fs_roots: started from the Finder it has
  * "/" as its working directory. Makes the folders, unless `look` is 1. "" when
  * this is no bundle. */

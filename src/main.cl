@@ -13,6 +13,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_bridge_option(arg: String, value: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_desktop(window_options: String, single_instance: String, media: i64, setup: String) -> i64;
 #[axiom] extern "C" fn bezel_bridge_set_updates(name: String, repo: String, version: String);
+#[axiom] extern "C" fn bezel_bridge_leave(code: i64);
 #[axiom] extern "C" fn bezel_bridge_run(title: String, width: i64, height: i64, flags: i64, eval: String, shot: String, timeout: i64) -> i64;
 #[axiom] extern "C" fn bezel_grants() -> i64;
 #[axiom] extern "C" fn bezel_roots() -> String;
@@ -513,6 +514,7 @@ fn main() -> i32 {
         if arg == "update" || arg == "mirror" || arg == "--mirror" || arg == "ipc-call" || arg == "--headless" || arg == "--json" { quiet = true; }
     }
     update::after(quiet, code == 0);
+    unsafe { bezel_bridge_leave(code as i64); }
     code
 }
 

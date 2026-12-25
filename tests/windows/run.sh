@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="${BEZEL_WIN_WORK:-${TMPDIR:-/tmp}/bezel-windows-tests}"
+WORK="${BEZEL_WIN_WORK:-$ROOT/build/windows-tests}"
 CC="${MINGW_CC:-x86_64-w64-mingw32-gcc}"
 CLACK="${CLACK:-$(command -v clack || true)}"
 CLACK_RUNTIME="${CLACK_RUNTIME:-$(dirname "$CLACK")/../runtime}"
