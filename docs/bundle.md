@@ -59,10 +59,10 @@ BEZEL_SIGN_IDENTITY="<name or SHA-1 of the certificate>" bezel build --release t
 Bezel does not notarize and does not make an installer. Use `notarytool` and
 `stapler` on the finished app. If you add files to the app later, sign it again.
 
-## Info.plist
-
 On Linux and Windows the identifier is in the program, `app.info` has it, and saved
 data is in the folder of that name.
+
+## Info.plist
 
 Bezel writes the name, identifier, versions, executable, icon, category,
 copyright and minimum system version. These come from `bezel.toml` only; a key
