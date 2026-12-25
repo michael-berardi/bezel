@@ -11,6 +11,10 @@
 - Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing.
 - Setup programs are not signed yet; sign them with your own certificate.
 
+## 0.6.2 - 2026-12-25
+
+- Rebuilt on Clack 0.8.0, which Bezel now needs. The commands work as before.
+- Apps are about 33 KB larger than with Clack 0.7.1. In exchange, maps, JSON and text are faster.
 
 ## 0.6.1 - 2026-12-25
 

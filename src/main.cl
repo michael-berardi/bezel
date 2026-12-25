@@ -26,7 +26,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_bundle_home(roots: String, look: i64) -> String;
 
-fn version() -> String { "0.6.1" }
+fn version() -> String { "0.6.2" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }

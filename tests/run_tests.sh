@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.6.1'
-grep -qx '#define BEZEL_VERSION "0.6.1"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.6.2'
+grep -qx '#define BEZEL_VERSION "0.6.2"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.6.1' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.6.2' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -204,7 +204,7 @@ for built in "$B" "$bin"; do
     # Built apps: 256 KiB on macOS arm64 (249 now). They are compiled for size and
     # leave out a tray they never use. The bezel command also has the updater and
     # the bundler, and it checks the signature of what it
-    # downloaded: 473 KiB. (The file grows by 16 KiB at a time; it was 40 bytes
+    # downloaded: 505 KiB; Clack 0.8.0 added 21 KB of code for its faster memory, maps and JSON. (The file grows by 16 KiB at a time; it was 40 bytes
     # below a step when `center` and `level` added 662.) An app: 304 KiB; 0.4.9 made
     # one of 317 KB. 14 KB of it is the table that reads decimal numbers exactly.
     limit=311296

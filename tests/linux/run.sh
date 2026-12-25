@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
 # Full Linux test suite for Bezel (Ubuntu 22.04 x86_64 baseline, GTK3 + WebKit2GTK 4.1).
-# Runs directly on Linux, or inside Docker (`uvport-bezel-linux`) when invoked on macOS.
+# Runs directly on Linux, or inside Docker (`docker build -t bezel-linux tests/linux`) when invoked on macOS.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 if [[ $(uname -s) != Linux ]]; then
-    CTX="${DOCKER_CONTEXT:-colima-uvport}"
     PLAT="${BEZEL_LINUX_PLATFORM:-linux/amd64}"
-    IMG="${BEZEL_LINUX_IMAGE:-uvport-bezel-linux}"
+    IMG="${BEZEL_LINUX_IMAGE:-bezel-linux}"
     EXTRA_ENV=()
     # Rosetta 2 x86_64 emulation has a tighter virtual-address ceiling than native
     # Linux for ASan's 16 TB shadow map and multi-process WebKit GigaCage arenas.
     if [[ "$PLAT" == "linux/amd64" && "$(uname -m)" == "arm64" ]]; then
         EXTRA_ENV+=(-e GIGACAGE_ENABLED=0 -e BEZEL_NO_ASAN=1)
     fi
-    exec docker --context "$CTX" run --rm --platform "$PLAT" \
+    exec docker run --rm --platform "$PLAT" \
         ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} \
         -v "$ROOT:/work:ro" \
         "$IMG" \

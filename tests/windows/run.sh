@@ -4,11 +4,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="${BEZEL_WIN_WORK:-$HOME/.cache/agent-scratch/uvport/bezel-windows/test-run}"
+WORK="${BEZEL_WIN_WORK:-${TMPDIR:-/tmp}/bezel-windows-tests}"
 CC="${MINGW_CC:-x86_64-w64-mingw32-gcc}"
-CLACK_WIN="${CLACK_WINDOWS:-$HOME/dev/clack-windows/build/clack}"
-DOCKER_CTX="${BEZEL_DOCKER_CONTEXT:-colima-uvport}"
-WINE_IMAGE="${BEZEL_WINE_IMAGE:-uvport-bezel-windows-wine}"
+CLACK="${CLACK:-$(command -v clack || true)}"
+CLACK_RUNTIME="${CLACK_RUNTIME:-$(dirname "$CLACK")/../runtime}"
+WINE_IMAGE="${BEZEL_WINE_IMAGE:-bezel-windows-wine}"
 
 WIN_LIBS=(-static -luser32 -lgdi32 -lshell32 -lshlwapi -lcomdlg32 -lole32 -loleaut32 -luuid -ldwmapi -ladvapi32 -lbcrypt -lversion)
 
@@ -20,9 +20,9 @@ echo "=== 1. Cross-compile platform/windows/bezel_win.c (-Wall -Wextra -Werror) 
     -c "$ROOT/platform/windows/bezel_win.c" -o "$WORK/bezel_win.o"
 echo "PASS bezel_win.c compiled cleanly"
 
-if [ -d "$HOME/dev/clack-windows/runtime" ]; then
+if [ -d "$CLACK_RUNTIME" ]; then
     "$CC" -std=c11 -O2 -Wall -Wextra -Werror -DBEZEL_UPDATE_NOTICE=1 \
-        -I"$ROOT/platform" -I"$HOME/dev/clack-windows/runtime" \
+        -I"$ROOT/platform" -I"$CLACK_RUNTIME" \
         -c "$ROOT/platform/bezel_clack_bridge.c" -o "$WORK/bridge.o"
     echo "PASS bezel_clack_bridge.c + bezel_update.h compiled cleanly"
 fi
@@ -83,21 +83,21 @@ open(sys.argv[1], "wb").write(png)
 PY
 
 HAS_CLACK_WIN=0
-if [ -x "$CLACK_WIN" ] && [ -x "$ROOT/build/bezel" ]; then
+if [ -x "$CLACK" ] && [ -x "$ROOT/build/bezel" ]; then
     HAS_CLACK_WIN=1
-    BEZEL_HOME="$ROOT" CLACK="$CLACK_WIN" "$ROOT/build/bezel" build \
+    BEZEL_HOME="$ROOT" CLACK="$CLACK" "$ROOT/build/bezel" build \
         --target x86_64-pc-windows-gnu --release --no-bundle \
         -o "$WORK/BezelWinSample-plain.exe" "$APP"
-    BEZEL_HOME="$ROOT" CLACK="$CLACK_WIN" "$ROOT/build/bezel" bundle \
+    BEZEL_HOME="$ROOT" CLACK="$CLACK" "$ROOT/build/bezel" bundle \
         --target x86_64-pc-windows-gnu --release \
         -o "$WORK/BezelWinSample-1.2.3-setup.exe" "$APP"
     echo "PASS Clack+Bezel Windows PE32+ exe and NSIS setup.exe built"
 else
-    echo "SKIP Clack+Bezel Windows bundle build (need build/bezel and $CLACK_WIN)"
+    echo "SKIP Clack+Bezel Windows bundle build (need build/bezel and $CLACK)"
 fi
 
 echo "=== 4. Run Windows verification suite in Wine (headless Xvfb) ==="
-docker --context "$DOCKER_CTX" run --rm --name "uvport-bezel-windows-test-$$" \
+docker run --rm --name "bezel-windows-test-$$" \
     --platform linux/amd64 \
     -v "$WORK:/work" \
     -e HAS_CLACK_WIN="$HAS_CLACK_WIN" \
