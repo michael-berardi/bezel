@@ -3767,13 +3767,6 @@ int bezel_set_dock_icon(int visible)
     return bz_on_main_sync(bz_set_dock_main, &hide) ? 0 : -1;
 }
 
-int bezel_open_url(const char *url)
-{
-    if (!bz_url_external_valid(url)) return -1;
-    if (bezel__g.headless) return 0;
-    return bz_open_external(url) ? 0 : -1;
-}
-
 /* ---- eval & events ----------------------------------------------------- */
 
 typedef struct BzEvalJob {
@@ -3988,7 +3981,7 @@ static char *bz_run_chooser_single(GtkWidget *dialog)
     return path;
 }
 
-char *bezel_dialog_open_file(const char *title, const char *extensions_csv)
+static char *bz_dialog_open_file(const char *title, const char *extensions_csv)
 {
     if (bezel__g.headless || !gtk_init_check(NULL, NULL)) return NULL;
     GtkWidget *dialog = gtk_file_chooser_dialog_new(
@@ -3999,7 +3992,7 @@ char *bezel_dialog_open_file(const char *title, const char *extensions_csv)
     return bz_run_chooser_single(dialog);
 }
 
-char *bezel_dialog_save_file(const char *title, const char *default_name)
+static char *bz_dialog_save_file(const char *title, const char *default_name)
 {
     if (bezel__g.headless || !gtk_init_check(NULL, NULL)) return NULL;
     GtkWidget *dialog = gtk_file_chooser_dialog_new(
@@ -4016,7 +4009,7 @@ char *bezel_dialog_save_file(const char *title, const char *default_name)
     return bz_run_chooser_single(dialog);
 }
 
-char *bezel_dialog_open(const char *options_json)
+static char *bz_dialog_open(const char *options_json)
 {
     if (bezel__g.headless || !gtk_init_check(NULL, NULL)) return NULL;
     if (!bz_json_is_object(options_json)) return NULL;
@@ -4064,7 +4057,7 @@ char *bezel_dialog_open(const char *options_json)
     return out;
 }
 
-char *bezel_dialog_save(const char *options_json)
+static char *bz_dialog_save(const char *options_json)
 {
     if (bezel__g.headless || !gtk_init_check(NULL, NULL)) return NULL;
     if (!bz_json_is_object(options_json)) return NULL;
@@ -4095,7 +4088,7 @@ char *bezel_dialog_save(const char *options_json)
 
 /* ---- clipboard --------------------------------------------------------- */
 
-char *bezel_clipboard_get(void)
+static char *bz_clipboard_get(void)
 {
     if (!gtk_init_check(NULL, NULL)) return NULL;
     char *text = gtk_clipboard_wait_for_text(
@@ -4105,7 +4098,7 @@ char *bezel_clipboard_get(void)
     return copy;
 }
 
-int bezel_clipboard_set(const char *text)
+static int bz_clipboard_set(const char *text)
 {
     if (!text || !g_utf8_validate(text, -1, NULL)) return -1;
     if (!gtk_init_check(NULL, NULL)) return -1;
@@ -4113,6 +4106,82 @@ int bezel_clipboard_set(const char *text)
     gtk_clipboard_set_text(cb, text, -1);
     gtk_clipboard_store(cb);
     return 0;
+}
+
+/* ---- the same from any thread ------------------------------------------ */
+
+/* GTK and X11 belong to the main thread: a call from another one breaks the
+ * connection to the display, and the app aborts some time later. */
+typedef struct BzCall {
+    enum { BZ_OPEN_FILE, BZ_SAVE_FILE, BZ_OPEN, BZ_SAVE, BZ_COPY, BZ_PASTE, BZ_LINK } what;
+    const char *a, *b;
+    char *text;
+    int rc;
+} BzCall;
+
+static void bz_call_main(void *arg)
+{
+    BzCall *c = arg;
+    switch (c->what) {
+    case BZ_OPEN_FILE: c->text = bz_dialog_open_file(c->a, c->b); break;
+    case BZ_SAVE_FILE: c->text = bz_dialog_save_file(c->a, c->b); break;
+    case BZ_OPEN: c->text = bz_dialog_open(c->a); break;
+    case BZ_SAVE: c->text = bz_dialog_save(c->a); break;
+    case BZ_COPY: c->rc = bz_clipboard_set(c->a); break;
+    case BZ_PASTE: c->text = bz_clipboard_get(); break;
+    case BZ_LINK: c->rc = bz_open_external(c->a) ? 0 : -1; break;
+    }
+}
+
+char *bezel_dialog_open_file(const char *title, const char *extensions_csv)
+{
+    BzCall c = { BZ_OPEN_FILE, title, extensions_csv, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.text;
+}
+
+char *bezel_dialog_save_file(const char *title, const char *default_name)
+{
+    BzCall c = { BZ_SAVE_FILE, title, default_name, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.text;
+}
+
+char *bezel_dialog_open(const char *options_json)
+{
+    BzCall c = { BZ_OPEN, options_json, NULL, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.text;
+}
+
+char *bezel_dialog_save(const char *options_json)
+{
+    BzCall c = { BZ_SAVE, options_json, NULL, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.text;
+}
+
+char *bezel_clipboard_get(void)
+{
+    BzCall c = { BZ_PASTE, NULL, NULL, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.text;
+}
+
+int bezel_clipboard_set(const char *text)
+{
+    BzCall c = { BZ_COPY, text, NULL, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.rc;
+}
+
+int bezel_open_url(const char *url)
+{
+    if (!bz_url_external_valid(url)) return -1;
+    if (bezel__g.headless) return 0;
+    BzCall c = { BZ_LINK, url, NULL, NULL, -1 };
+    bz_on_main_sync(bz_call_main, &c);
+    return c.rc;
 }
 
 /* ---- tray public API --------------------------------------------------- */

@@ -74,6 +74,28 @@ static void *bytes_thread(void *arg)
     return NULL;
 }
 
+/* The display breaks when a thread uses it beside the main one. */
+static void *clipboard_thread(void *arg)
+{
+    LaterJob *j = arg;
+    int good = 0;
+    for (int i = 0; i < 300; i++) {
+        char want[32];
+        snprintf(want, sizeof want, "from a thread %d", i);
+        int rc = bezel_clipboard_set(want);
+        char *got = bezel_clipboard_get();
+        good += !rc && got && !strcmp(got, want);
+        bezel_free(got);
+    }
+    char *none = bezel_dialog_open("{}"); /* headless: NULL */
+    char out[32];
+    snprintf(out, sizeof out, "%d", none ? -1 : good);
+    bezel_free(none);
+    bezel_ipc_resolve(j->ticket, out);
+    g_free(j);
+    return NULL;
+}
+
 static char *make_big_json(size_t target, size_t *out_count)
 {
     BezelBuf b = { NULL, 0, 0, 0 };
@@ -376,6 +398,15 @@ static char *test_ipc(const char *cmd, const char *payload, void *ctx)
         return out;
     }
 
+    if (!strcmp(cmd, "clipboardThread")) {
+        LaterJob *j = g_new0(LaterJob, 1);
+        j->ticket = bezel_ipc_defer();
+        pthread_t th;
+        pthread_create(&th, NULL, clipboard_thread, j);
+        pthread_detach(th);
+        return NULL;
+    }
+
     if (!strcmp(cmd, "clipboardCheck")) {
         int r1 = bezel_clipboard_set("hello bezel linux");
         char *got = bezel_clipboard_get();
@@ -580,6 +611,7 @@ static const char API_JS[] =
     "got = next('bezel:menu'); await call('menuTrigger', { id: 'new' }); eq(await got, { id: 'new' }, 'menu event');\n"
     "got = next('bezel:menu'); eq(await call('trayChecks'), [0, 0, -1, -1, -1, -1, -1, 0], 'tray validation & threads'); eq(await got, { id: 'open', tray: true }, 'tray menu event');\n"
     "eq(await call('clipboardCheck'), 1, 'clipboard roundtrip');\n"
+    "eq(await call('clipboardThread'), 300, 'clipboard from a thread');\n"
     "await call('bezel.opener.openUrl', { url: 'https://example.com/x' });\n"
     "await call('bezel.opener.openUrl', { url: 'mailto:a@example.com' });\n"
     "await call('bezel.opener.openUrl', { url: 'tel:+15551234567' });\n"

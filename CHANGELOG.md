@@ -5,6 +5,7 @@
 ### New
 - **Linux** (x86-64 and arm64, from Ubuntu 22.04 on) and **Windows 10 and 11** (x86-64) have everything the Mac has: several windows, page origins that keep their storage, large and raw replies, file drops, menus, tray, dialogs, clipboard, links, media permissions, one instance, restart and the update notice. [What differs](docs/desktop.md)
 - **`bezel build` makes the download:** an AppImage on Linux, and a setup program for Windows that installs for one user, without administrator rights. The Windows program can be built on a Mac or Linux with MinGW-w64 and NSIS. [App bundles](docs/bundle.md)
+- On Linux and Windows too, the clipboard can be used from any thread of an app.
 - `[native]` has `windows_c_sources` and `windows_link_libs`, `[bundle]` has `windows_icon`, `windows_helpers` and `publisher`.
 
 ### Good to know

@@ -13,9 +13,9 @@
  *
  * Rules that hold on every platform
  *   Threading   Call everything from the main (UI) thread. The exceptions are
- *               bezel_eval_js, bezel_emit_event and bezel_quit, which may be
- *               called from any thread. The IPC handler always runs on the
- *               main thread.
+ *               bezel_eval_js, bezel_emit_event, bezel_quit and the clipboard,
+ *               which may be called from any thread. The IPC handler always
+ *               runs on the main thread.
  *   Memory      Every `char *` returned by this API is owned by the caller and
  *               released with bezel_free(). Strings returned by a
  *               BezelIpcHandler must come from bezel_alloc() (or malloc on the
