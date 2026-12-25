@@ -309,6 +309,8 @@ makes new menus. `bezel_set_menu_options(json)` (or `[menu] window_close` and
 false}`) or set its own menu bar order (`{"order": [...]}`). Accelerators are
 `CmdOrCtrl`, `Shift`, `Alt`, `Ctrl` and one key (`T`, `,`, `Enter`, `Up`, `F5`,
 `Plus` ...). Choosing an item sends `bezel:menu` with `{id}` to the key window.
+On Windows they also work while the page has the keyboard, and come before the page;
+browser shortcuts such as F5, Ctrl+R and Ctrl+P are off unless `devtools` is on.
 A held shortcut fires once. A menu named `Help` goes last and is the app's help
 menu.
 
@@ -347,10 +349,11 @@ its start hook.
 `bezel_single_instance(id, 0, NULL)` returns 0 when the app is already running,
 after sending it this launch's arguments. The first instance shows its window
 and gets `second-instance` with `{args, cwd}` (its page needs `events`). It uses
-a lock file and a Unix socket in the user's private cache directory, not the
-network. `bezel.toml` does this for windowed runs; headless and mirror runs
+a lock file and a Unix socket in the user's private cache directory, or a named
+pipe for this user and session on Windows, not the network. `bezel.toml` does this for windowed runs; headless and mirror runs
 never join. A launch while the first instance is quitting waits for up to five
-seconds and then becomes the app.
+seconds and then becomes the app. If the first instance does not answer, the call
+returns -1, and a Windows app says so in a message.
 
 `bezel_restart()` (page: `bezel.app.restart`) quits, and starts the executable
 again with the same arguments once this process is gone. Of its open files, only

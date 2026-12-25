@@ -2,6 +2,7 @@
  * Native Win32 test suite for platform/windows/bezel_win.c (runs in Wine and on
  * real Windows without requiring WebView2 to render pixels). */
 #include "windows/bezel_win.c"
+#include <sddl.h>
 
 static int g_passed = 0;
 static int g_failed = 0;
@@ -626,9 +627,448 @@ static int run_si_two_proc(void)
     return 0;
 }
 
+/* ---- Windows, dialogs and shortcuts, with a web view that only takes notes --- */
+
+static HRESULT STDMETHODCALLTYPE fake_ok(void *self) { (void)self; return S_OK; }
+static ULONG STDMETHODCALLTYPE fake_ref(void *self) { (void)self; return 1; }
+
+typedef struct FakeView {
+    ICoreWebView2 iface;
+    char ran[512]; /* scripts since the last look */
+} FakeView;
+static ICoreWebView2Vtbl g_view_vtbl;
+static ICoreWebView2ControllerVtbl g_ctrl_vtbl;
+static ICoreWebView2Settings3Vtbl g_set_vtbl;
+static ICoreWebView2AcceleratorKeyPressedEventArgsVtbl g_key_vtbl;
+static FakeView g_view_a = { { &g_view_vtbl }, "" }, g_view_b = { { &g_view_vtbl }, "" };
+static ICoreWebView2Controller g_ctrl = { &g_ctrl_vtbl };
+static ICoreWebView2Settings3 g_set = { &g_set_vtbl };
+static ICoreWebView2AcceleratorKeyPressedEventHandler *g_key_handler;
+static int g_browser_keys = -1, g_old_runtime, g_key_handled;
+static UINT g_key_vk;
+static BOOL g_key_held;
+
+static HRESULT STDMETHODCALLTYPE fake_run(ICoreWebView2 *self, LPCWSTR js,
+                                          ICoreWebView2ExecuteScriptCompletedHandler *h)
+{
+    char *u8 = bz_utf8(js);
+    FakeView *v = (FakeView *)self;
+    (void)h;
+    snprintf(v->ran + strlen(v->ran), sizeof v->ran - strlen(v->ran), "%s", u8);
+    free(u8);
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_settings(ICoreWebView2 *self, ICoreWebView2Settings **out)
+{
+    (void)self;
+    *out = (ICoreWebView2Settings *)&g_set;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_set_QI(ICoreWebView2Settings3 *self, REFIID iid, void **out)
+{
+    *out = !g_old_runtime && IsEqualGUID(iid, &IID_ICoreWebView2Settings3) ? self : NULL;
+    return *out ? S_OK : E_NOINTERFACE;
+}
+static HRESULT STDMETHODCALLTYPE fake_browser_keys(ICoreWebView2Settings3 *self, BOOL on)
+{
+    (void)self;
+    g_browser_keys = on;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_ctrl_QI(ICoreWebView2Controller *self, REFIID iid, void **out)
+{
+    (void)self; (void)iid;
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static HRESULT STDMETHODCALLTYPE fake_ctrl_view(ICoreWebView2Controller *self, ICoreWebView2 **out)
+{
+    (void)self;
+    *out = &g_view_a.iface;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_add_key(ICoreWebView2Controller *self,
+                                              ICoreWebView2AcceleratorKeyPressedEventHandler *h,
+                                              EventRegistrationToken *token)
+{
+    (void)self; (void)token;
+    ICoreWebView2AcceleratorKeyPressedEventHandler_AddRef(h);
+    g_key_handler = h;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_key_kind(ICoreWebView2AcceleratorKeyPressedEventArgs *self,
+                                               COREWEBVIEW2_KEY_EVENT_KIND *out)
+{
+    (void)self;
+    *out = COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_key_vk(ICoreWebView2AcceleratorKeyPressedEventArgs *self, UINT *out)
+{
+    (void)self;
+    *out = g_key_vk;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_key_status(ICoreWebView2AcceleratorKeyPressedEventArgs *self,
+                                                 COREWEBVIEW2_PHYSICAL_KEY_STATUS *out)
+{
+    (void)self;
+    out->WasKeyDown = g_key_held;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE fake_key_handled(ICoreWebView2AcceleratorKeyPressedEventArgs *self, BOOL on)
+{
+    (void)self;
+    g_key_handled = on;
+    return S_OK;
+}
+
+static void fake_setup(void)
+{
+    void **p;
+    size_t i;
+#define FILL(v) for (p = (void **)&(v), i = 0; i < sizeof(v) / sizeof *p; i++)     \
+        p[i] = i == 1 || i == 2 ? (void *)(intptr_t)fake_ref : (void *)(intptr_t)fake_ok
+    FILL(g_view_vtbl);
+    FILL(g_ctrl_vtbl);
+    FILL(g_set_vtbl);
+    FILL(g_key_vtbl);
+    g_view_vtbl.ExecuteScript = fake_run;
+    g_view_vtbl.get_Settings = fake_settings;
+    g_ctrl_vtbl.QueryInterface = fake_ctrl_QI;
+    g_ctrl_vtbl.get_CoreWebView2 = fake_ctrl_view;
+    g_ctrl_vtbl.add_AcceleratorKeyPressed = fake_add_key;
+    g_set_vtbl.QueryInterface = fake_set_QI;
+    g_set_vtbl.put_AreBrowserAcceleratorKeysEnabled = fake_browser_keys;
+    g_key_vtbl.get_KeyEventKind = fake_key_kind;
+    g_key_vtbl.get_VirtualKey = fake_key_vk;
+    g_key_vtbl.get_PhysicalKeyStatus = fake_key_status;
+    g_key_vtbl.put_Handled = fake_key_handled;
+}
+
+static void pump(void)
+{
+    MSG m;
+    while (PeekMessageW(&m, NULL, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&m);
+        DispatchMessageW(&m);
+    }
+}
+
+/* Finds a dialog of this process, notes its owner and text, and cancels it. */
+typedef struct DialogWatch {
+    HWND dialog, owner;
+    char text[512];
+} DialogWatch;
+static BOOL CALLBACK find_text(HWND h, LPARAM arg)
+{
+    DialogWatch *w = (DialogWatch *)arg;
+    WCHAR text[400];
+    size_t at = strlen(w->text);
+    if (GetWindowTextW(h, text, ARRAYSIZE(text)) && at + 1 < sizeof w->text)
+        WideCharToMultiByte(CP_UTF8, 0, text, -1, w->text + at, (int)(sizeof w->text - at), NULL, NULL);
+    return TRUE;
+}
+static BOOL CALLBACK find_dialog(HWND h, LPARAM arg)
+{
+    DialogWatch *w = (DialogWatch *)arg;
+    WCHAR cls[32];
+    DWORD pid = 0;
+    GetWindowThreadProcessId(h, &pid);
+    if (pid != GetCurrentProcessId() || !IsWindowVisible(h) ||
+        !GetClassNameW(h, cls, ARRAYSIZE(cls)) || wcscmp(cls, L"#32770"))
+        return TRUE;
+    w->dialog = h;
+    return FALSE;
+}
+static DWORD WINAPI dialog_watch(LPVOID arg)
+{
+    DialogWatch *w = (DialogWatch *)arg;
+    int i;
+    for (i = 0; i < 300 && !w->dialog; i++) {
+        Sleep(50);
+        EnumWindows(find_dialog, (LPARAM)w);
+    }
+    if (!w->dialog) return 1;
+    w->owner = GetWindow(w->dialog, GW_OWNER);
+    EnumChildWindows(w->dialog, find_text, (LPARAM)w);
+    Sleep(200);
+    PostMessageW(w->dialog, WM_COMMAND, IDCANCEL, 0);
+    PostMessageW(w->dialog, WM_CLOSE, 0, 0);
+    return 0;
+}
+
+static char g_caller[64];
+static char *slot_ipc(const char *cmd, const char *payload, void *ctx)
+{
+    (void)payload; (void)ctx;
+    if (!strcmp(cmd, "swap")) { /* what can happen while a dialog of "a" is open */
+        bezel_window_call("a", "destroy", NULL);
+        bezel_window_call("b", "open", "{\"url\":\"index.html\"}");
+        bz_win_by_label("b")->view = &g_view_b.iface;
+        snprintf(g_caller, sizeof g_caller, "%s", bezel_ipc_window());
+        return bezel__strdup("\"SECRET\"");
+    }
+    return bezel__reply_path(bezel_dialog_open_file("Pick", NULL));
+}
+
+/* A popover that closes itself, after which another window opens at once. */
+static int swap_on(const char *label, const char *event, const char *json, void *ctx)
+{
+    (void)json;
+    if (strcmp(label, "a") || strcmp(event, (const char *)ctx)) return 0;
+    bezel_window_call("a", "destroy", NULL);
+    bezel_window_call("b", "open", "{\"url\":\"index.html\"}");
+    if (bz_win_by_label("b")) bz_win_by_label("b")->view = &g_view_b.iface;
+    snprintf(g_caller, sizeof g_caller, "%s", label);
+    return 0;
+}
+
+static BezelWin *open_a(void)
+{
+    BezelWin *a;
+    if (bz_win_by_label("b")) bezel_window_call("b", "destroy", NULL);
+    g_view_a.ran[0] = g_view_b.ran[0] = g_caller[0] = 0;
+    bezel_window_call("a", "open", "{\"url\":\"index.html\"}");
+    a = bz_win_by_label("a");
+    a->view = &g_view_a.iface;
+    return a;
+}
+
+static int run_window_suite(void)
+{
+    static const char html[] = "<!doctype html><html><body>hi</body></html>";
+    ICoreWebView2AcceleratorKeyPressedEventArgs key = { &g_key_vtbl };
+    ICoreWebView2CreateCoreWebView2ControllerCompletedHandler *made;
+    BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
+    WNDCLASSEXW wc, mwc;
+    BezelWin *main_win, *a;
+    BYTE keys[256] = { 0 };
+
+    fake_setup();
+    OleInitialize(NULL);
+    bz.main_tid = GetCurrentThreadId();
+    bezel_register_asset("index.html", (const uint8_t *)html, sizeof html - 1, NULL);
+    bz.entry = bezel__strdup(bezel__set_entry(NULL));
+    memset(&mwc, 0, sizeof mwc);
+    mwc.cbSize = sizeof mwc;
+    mwc.lpfnWndProc = bz_msg_wndproc;
+    mwc.lpszClassName = BZ_MSG_CLASS;
+    RegisterClassExW(&mwc);
+    memset(&wc, 0, sizeof wc);
+    wc.cbSize = sizeof wc;
+    wc.lpfnWndProc = bz_wndproc;
+    wc.lpszClassName = BZ_WIN_CLASS;
+    RegisterClassExW(&wc);
+    bz.msg_hwnd = CreateWindowExW(0, BZ_MSG_CLASS, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL, NULL, NULL);
+    bz.running = bz.started = TRUE;
+    bezel__g.eval_window = bz_eval_window;
+    bezel_set_ipc_handler(slot_ipc, NULL);
+    bezel_set_window_capabilities("*", BEZEL_CAP_ALL);
+    CHECK(!bz_create_window("main", &cfg, NULL), "main window");
+    main_win = bz_win_by_label("main");
+
+    /* A reply belongs to the window that asked, not to the one in its slot. */
+    a = open_a();
+    bz_msg_wndproc(NULL, BZ_WM_IPC, a->serial, (LPARAM)_strdup("{\"id\":1,\"cmd\":\"swap\",\"payload\":null}"));
+    CHECK(bz_win_by_label("b") == a, "b took the slot of a");
+    CHECK(!strcmp(g_caller, "a"), "bezel_ipc_window still names the caller");
+    CHECK(!strstr(g_view_b.ran, "SECRET"), "the reply for a did not reach b");
+
+    /* The same for an event, and for closing. */
+    a = open_a();
+    bezel_set_window_handler(swap_on, (void *)"blur");
+    bz_win_event(a, "blur", "{}");
+    CHECK(!strcmp(g_caller, "a"), "the label stays as it was during an event");
+    CHECK(!strstr(g_view_b.ran, "bezel:blur"), "the event for a did not reach b");
+    a = open_a();
+    bezel_set_window_handler(swap_on, (void *)"close-requested");
+    SendMessageW(a->hwnd, WM_CLOSE, 0, 0);
+    CHECK(bz_win_by_label("b") != NULL, "closing a did not close b");
+    bezel_set_window_handler(NULL, NULL);
+
+    /* A dialog belongs to the window that asked for it. */
+    a = open_a();
+    {
+        DialogWatch w = { NULL, NULL, "" };
+        HANDLE t = CreateThread(NULL, 0, dialog_watch, &w, 0, NULL);
+        bz_msg_wndproc(NULL, BZ_WM_IPC, a->serial, (LPARAM)_strdup("{\"id\":2,\"cmd\":\"pick\",\"payload\":null}"));
+        WaitForSingleObject(t, 20000);
+        CloseHandle(t);
+        CHECK(w.dialog != NULL, "file dialog shown");
+        CHECK(w.owner == a->hwnd && w.owner != main_win->hwnd, "the dialog belongs to the window that asked");
+    }
+
+    /* Shortcuts while the page has the keyboard. */
+    bezel_set_window_handler(on_win_event, NULL);
+    CHECK(bezel_menu_add("File", "new", "New", "CmdOrCtrl+T") == 0, "menu item");
+    a->view = NULL;
+    made = BzCtrlH_new(a->serial);
+    made->lpVtbl->Invoke(made, S_OK, &g_ctrl);
+    CHECK(g_browser_keys == 0, "browser shortcuts are off in a shipped app");
+    CHECK(g_key_handler != NULL, "add_AcceleratorKeyPressed used");
+    if (g_key_handler) {
+        ICoreWebView2AcceleratorKeyPressedEventHandlerVtbl *v = g_key_handler->lpVtbl;
+        g_key_vk = 'T';
+        v->Invoke(g_key_handler, &g_ctrl, &key);
+        pump();
+        CHECK(!g_key_handled && !seen_event("a:menu:"), "T alone is for the page");
+        keys[VK_CONTROL] = 0x80;
+        SetKeyboardState(keys);
+        g_key_vk = 'C';
+        v->Invoke(g_key_handler, &g_ctrl, &key);
+        CHECK(!g_key_handled, "Ctrl+C is for the page");
+        g_key_vk = 'T';
+        g_key_held = TRUE;
+        v->Invoke(g_key_handler, &g_ctrl, &key);
+        pump();
+        CHECK(g_key_handled && !seen_event("a:menu:"), "a held shortcut does not fire again");
+        g_key_held = FALSE;
+        v->Invoke(g_key_handler, &g_ctrl, &key);
+        CHECK(!seen_event("a:menu:"), "the app is called after the web view's callback");
+        pump();
+        CHECK(seen_event("a:menu:{\"id\":\"new\"}"), "Ctrl+T in the page chooses the menu item of its window");
+        keys[VK_CONTROL] = 0;
+        SetKeyboardState(keys);
+    }
+    bz.cfg.devtools = 1;
+    a->view = NULL;
+    made->lpVtbl->Invoke(made, S_OK, &g_ctrl);
+    CHECK(g_browser_keys == 1, "browser shortcuts are on with devtools");
+    g_old_runtime = 1;
+    g_browser_keys = -1;
+    a->view = NULL;
+    made->lpVtbl->Invoke(made, S_OK, &g_ctrl);
+    CHECK(g_browser_keys == -1 && a->view, "a runtime without the setting still works");
+
+    printf("%s window suite: %d checks passed, %d failed\n", g_failed ? "FAIL" : "PASS", g_passed, g_failed);
+    fflush(stdout);
+    ExitProcess(g_failed ? 1 : 0);
+}
+
+/* ---- Single instance against others ------------------------------------- */
+
+static HANDLE g_got_event;
+static char g_got[4096];
+
+/* The names an instance has had, up to 0.7.0 before release and now. */
+static void si_names(const char *id, WCHAR out[2][300])
+{
+    BYTE room[256];
+    HANDLE token;
+    LPWSTR sid;
+    DWORD n, session = 0;
+    OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token);
+    GetTokenInformation(token, TokenUser, room, sizeof room, &n);
+    CloseHandle(token);
+    ConvertSidToStringSidW(((TOKEN_USER *)room)->User.Sid, &sid);
+    ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    _snwprintf(out[0], 300, L"\\\\.\\pipe\\BezelSI_%hs", id);
+    _snwprintf(out[1], 300, L"\\\\.\\pipe\\BezelSI_%hs_%ls_%lu", id, sid, (unsigned long)session);
+    LocalFree(sid);
+}
+
+/* A program of another user that took the name first. */
+static DWORD WINAPI squat(LPVOID name)
+{
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, FALSE };
+    HANDLE pipe;
+    DWORD n = 0;
+    ConvertStringSecurityDescriptorToSecurityDescriptorW(L"O:BAD:(A;;GA;;;WD)", SDDL_REVISION_1, &sa.lpSecurityDescriptor, NULL);
+    pipe = CreateNamedPipeW((WCHAR *)name, PIPE_ACCESS_DUPLEX, 0, 1, 0, 65536, 0, &sa);
+    SetEvent(g_got_event);
+    for (;;) {
+        ConnectNamedPipe(pipe, NULL);
+        if (ReadFile(pipe, g_got, sizeof g_got - 1, &n, NULL) && n) return 0;
+        DisconnectNamedPipe(pipe);
+    }
+}
+
+static DWORD spawn(const WCHAR *args, DWORD ms)
+{
+    WCHAR exe[MAX_PATH * 2], cmd[MAX_PATH * 4];
+    STARTUPINFOW si = { .cb = sizeof si };
+    PROCESS_INFORMATION pi;
+    DWORD rc = 99;
+    GetModuleFileNameW(NULL, exe, ARRAYSIZE(exe));
+    _snwprintf(cmd, ARRAYSIZE(cmd), L"\"%ls\" %ls", exe, args);
+    if (!CreateProcessW(exe, cmd, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi)) return 98;
+    if (WaitForSingleObject(pi.hProcess, ms) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 97);
+    WaitForSingleObject(pi.hProcess, 5000);
+    GetExitCodeProcess(pi.hProcess, &rc);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+    return rc;
+}
+
+static int run_si_squat(void)
+{
+    static WCHAR names[2][300];
+    ULONGLONG start;
+    DWORD rc;
+    int i;
+    si_names("com.bezel.si.squat", names);
+    g_got_event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    for (i = 0; i < 2; i++) {
+        CreateThread(NULL, 0, squat, names[i], 0, NULL);
+        WaitForSingleObject(g_got_event, 5000);
+    }
+    CHECK(bezel_single_instance("com.bezel.si.squat", 0, NULL) == 1, "first instance");
+    start = GetTickCount64();
+    rc = spawn(L"--si-refused com.bezel.si.squat secret.txt", 30000);
+    CHECK(!g_got[0], "the other program did not get the arguments");
+    CHECK(rc == 0, "the second launch says that it could not hand over");
+    CHECK(GetTickCount64() - start < 12000, "and not later than in 12 s");
+    bz_stop_single_instance();
+    printf("%s a pipe of another user gets nothing, and the second launch says so (%s)\n",
+           g_failed ? "FAIL" : "PASS", g_got[0] ? g_got : "nothing sent");
+    fflush(stdout);
+    ExitProcess(g_failed ? 1 : 0);
+}
+
+/* A connection that never says anything holds up nobody for long. */
+static int run_si_stall(void)
+{
+    WCHAR names[2][300];
+    HANDLE dead = INVALID_HANDLE_VALUE;
+    ULONGLONG start;
+    int i;
+    si_names("com.bezel.si.stall", names);
+    CHECK(bezel_single_instance("com.bezel.si.stall", 0, NULL) == 1, "first instance");
+    for (i = 0; i < 100 && dead == INVALID_HANDLE_VALUE; i++) {
+        Sleep(20);
+        dead = CreateFileW(names[i & 1], GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    }
+    CHECK(dead != INVALID_HANDLE_VALUE, "silent connection");
+    start = GetTickCount64();
+    CHECK(spawn(L"--si-client com.bezel.si.stall late.txt", 20000) == 0, "a launch after it is handed over");
+    CHECK(bz.si_pending_json && strstr(bz.si_pending_json, "late.txt"), "and its arguments are here");
+    CHECK(GetTickCount64() - start < 8000, "in time");
+    CloseHandle(dead);
+    start = GetTickCount64();
+    bz_stop_single_instance();
+    CHECK(GetTickCount64() - start < 1000, "stops at once");
+    printf("%s a silent connection does not block later launches\n", g_failed ? "FAIL" : "PASS");
+    fflush(stdout);
+    ExitProcess(g_failed ? 1 : 0);
+}
+
+/* The second launch, windowed: it must show why it ends. */
+static int run_si_refused(const char *id, int argc, char **argv)
+{
+    DialogWatch w = { NULL, NULL, "" };
+    HANDLE t = CreateThread(NULL, 0, dialog_watch, &w, 0, NULL);
+    int rc = bezel_single_instance(id, argc, (const char *const *)argv);
+    if (rc == -1) WaitForSingleObject(t, 20000);
+    fprintf(stderr, "second launch: %d, message: %s\n", rc, w.text);
+    return rc == -1 && strstr(w.text, "Another program uses the name") ? 0 : 1;
+}
+
 static int run_si_client(const char *id, int argc, char **argv)
 {
-    int first = bezel_single_instance(id, argc, (const char *const *)argv);
+    int first;
+    bezel__g.headless = 1; /* no message box */
+    first = bezel_single_instance(id, argc, (const char *const *)argv);
     if (first != 0) {
         fprintf(stderr, "si-client: expected 0, got %d\n", first);
         return 1;
@@ -668,12 +1108,18 @@ int main(int argc, char **argv)
         return run_si_server(argv[2], argv[3], argc >= 5 ? argv[4] : "si.ready");
     if (argc >= 3 && !strcmp(argv[1], "--si-client"))
         return run_si_client(argv[2], argc - 3, argv + 3);
+    if (argc >= 3 && !strcmp(argv[1], "--si-refused"))
+        return run_si_refused(argv[2], argc - 3, argv + 3);
+    if (argc >= 2 && !strcmp(argv[1], "--si-squat")) return run_si_squat();
+    if (argc >= 2 && !strcmp(argv[1], "--si-stall")) return run_si_stall();
+    if (argc >= 2 && !strcmp(argv[1], "--windows")) return run_window_suite();
     if (argc >= 2 && !strcmp(argv[1], "--wv2-loader"))
         return run_wv2_loader_test();
     if (argc >= 3 && !strcmp(argv[1], "--restart-test"))
         return run_restart_test(argv[2]);
     if (argc >= 4 && !strcmp(argv[1], "--hold")) { /* a file in use, as a program that runs */
-        HANDLE f = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        HANDLE f = CreateFileA(argv[2], GENERIC_READ,
+                               FILE_SHARE_READ | (argc >= 5 ? FILE_SHARE_WRITE : 0), NULL, OPEN_EXISTING, 0, NULL);
         if (f == INVALID_HANDLE_VALUE) return 1;
         Sleep((DWORD)atoi(argv[3]) * 1000);
         CloseHandle(f);
