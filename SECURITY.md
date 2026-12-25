@@ -56,8 +56,12 @@ keeps the answer until the app ends. A headless or mirror run refuses.
 
 **Single instance stays on the machine.** It uses a lock and a Unix socket
 (mode 0600) in the user's private cache directory. Both sides check that the
-other is the same user. A message has a size and a time limit, and only the app's
-native code, and its main page with `events`, get to see it.
+other is the same user. On Windows it is a mutex and a named pipe with the user
+and the session in their names. Only that user may open them, and a launch sends
+nothing until it has checked that the pipe belongs to its own user; the other side
+can identify it, but not act as it. A message has a size and a time limit, and only
+the app's native code, and its main page with `events`, get to see it. A launch that
+cannot hand over says so.
 
 **Commands and replies are validated.** Command names are limited to
 `[A-Za-z0-9_.:/-]`, 128 bytes. The `bezel.` prefix is reserved and never
@@ -85,6 +89,11 @@ label.
 **Build settings stay out of the app.** `[bundle]` in `bezel.toml` is not copied
 into the program, and the signing identity is never printed. Bundled files cannot
 come from outside the app's folder, and a link that leaves the bundle is refused.
+
+**A Windows setup program changes all or nothing.** It unpacks beside the old
+version and moves the files in place only when all of them can be replaced. It and
+the uninstaller remove only files that the app's own list names, and no list
+reaches outside the app's folder.
 
 **Headless runs are sealed.** No dialogs, no tray, no external browser, and a
 non-persistent data store on macOS and Linux.

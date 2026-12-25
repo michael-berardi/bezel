@@ -37,11 +37,13 @@
 #include <string.h>
 
 #include <windows.h>
+#include <aclapi.h>
 #include <bcrypt.h>
 #include <commdlg.h>
 #include <dwmapi.h>
 #include <objbase.h>
 #include <ole2.h>
+#include <sddl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 #include <shlwapi.h>
@@ -150,6 +152,15 @@ static const GUID BZ_IID_ICoreWebView2ScriptDialogOpeningEventHandler = {
 static const GUID BZ_IID_ICoreWebView2PermissionRequestedEventHandler = {
     0x15e1c6a3, 0xc72a, 0x4df3,
     { 0x91, 0xd7, 0xd0, 0x97, 0xfb, 0xec, 0x6b, 0xfd }
+};
+
+static const GUID BZ_IID_ICoreWebView2AcceleratorKeyPressedEventHandler = {
+    0xb29c7e28, 0xfa79, 0x41a8,
+    { 0x8e, 0x44, 0x65, 0x81, 0x1c, 0x76, 0xdc, 0xb2 }
+};
+static const GUID BZ_IID_ICoreWebView2Settings3 = {
+    0xfdb5ab74, 0xaf33, 0x4854,
+    { 0x84, 0xf0, 0x0a, 0x63, 0x1d, 0xeb, 0x5e, 0xba }
 };
 
 /* ---- Types ------------------------------------------------------------- */
@@ -295,9 +306,9 @@ static struct {
     int tray_cmd_count;
     /* Single instance */
     HANDLE si_mutex;
-    HANDLE si_pipe;
     HANDLE si_thread;
-    volatile LONG si_stop;
+    HANDLE si_stop; /* event */
+    PSECURITY_DESCRIPTOR si_sd;
     WCHAR si_pipe_name[256];
     char *si_pending_json;
 } bz = { .tray_menu_on_left = TRUE };
@@ -2012,6 +2023,49 @@ static HRESULT STDMETHODCALLTYPE BzPermH_Invoke(
     return S_OK;
 }
 
+/* The web view has the keyboard, so TranslateAcceleratorW never sees these. */
+static HRESULT STDMETHODCALLTYPE BzKeyH_Invoke(
+    ICoreWebView2AcceleratorKeyPressedEventHandler *self,
+    ICoreWebView2Controller *sender,
+    ICoreWebView2AcceleratorKeyPressedEventArgs *args);
+BZ_WIN_HANDLER(BzKeyH, ICoreWebView2AcceleratorKeyPressedEventHandler,
+               BZ_IID_ICoreWebView2AcceleratorKeyPressedEventHandler)
+
+static HRESULT STDMETHODCALLTYPE BzKeyH_Invoke(
+    ICoreWebView2AcceleratorKeyPressedEventHandler *self,
+    ICoreWebView2Controller *sender,
+    ICoreWebView2AcceleratorKeyPressedEventArgs *args)
+{
+    BezelWin *w = bz_win_by_serial(((BzKeyH *)self)->serial);
+    COREWEBVIEW2_KEY_EVENT_KIND kind = COREWEBVIEW2_KEY_EVENT_KIND_KEY_UP;
+    COREWEBVIEW2_PHYSICAL_KEY_STATUS key;
+    UINT vk = 0;
+    BYTE fvirt = FVIRTKEY;
+    int i;
+
+    (void)sender;
+    memset(&key, 0, sizeof key);
+    ICoreWebView2AcceleratorKeyPressedEventArgs_get_KeyEventKind(args, &kind);
+    ICoreWebView2AcceleratorKeyPressedEventArgs_get_VirtualKey(args, &vk);
+    ICoreWebView2AcceleratorKeyPressedEventArgs_get_PhysicalKeyStatus(args, &key);
+    if (!w || !vk || (kind != COREWEBVIEW2_KEY_EVENT_KIND_KEY_DOWN &&
+                      kind != COREWEBVIEW2_KEY_EVENT_KIND_SYSTEM_KEY_DOWN))
+        return S_OK;
+    if (GetKeyState(VK_CONTROL) < 0) fvirt |= FCONTROL;
+    if (GetKeyState(VK_SHIFT) < 0) fvirt |= FSHIFT;
+    if (GetKeyState(VK_MENU) < 0) fvirt |= FALT;
+    for (i = 0; i < bz.menu_count; i++) {
+        if (bz.menu_items[i].vk != vk || bz.menu_items[i].fvirt != fvirt)
+            continue;
+        ICoreWebView2AcceleratorKeyPressedEventArgs_put_Handled(args, TRUE);
+        if (!key.WasKeyDown) /* a held shortcut fires once */
+            PostMessageW(w->hwnd, WM_COMMAND,
+                         MAKEWPARAM(bz.menu_items[i].cmd_id, 1), 0);
+        break;
+    }
+    return S_OK;
+}
+
 /* ---- OLE IDropTarget (file drops with paths and logical coordinates) --- */
 
 static char *bz_drop_json(BezelWin *w, IDataObject *data_obj, POINTL pt,
@@ -2203,13 +2257,23 @@ static void bz_hook_drop_target(BezelWin *w)
 
 /* ---- Window events, controller, creation & operations ------------------ */
 
+/* The app may close the window meanwhile, and open another in its slot: give it
+ * a copy of the label, and find the window by its serial afterwards. */
+static int bz_tell_app(const char *label, const char *event, const char *json)
+{
+    char copy[64];
+    if (!bz.window_handler) return 0;
+    snprintf(copy, sizeof copy, "%s", label);
+    return bz.window_handler(copy, event, json, bz.window_ctx);
+}
+
 static int bz_win_event(BezelWin *w, const char *event, const char *json)
 {
-    int refused = 0;
-    const char *label = w ? w->label : "main";
+    uint32_t serial = w ? w->serial : 0;
+    int refused;
     if (!json) json = "{}";
-    if (bz.window_handler)
-        refused = bz.window_handler(label, event, json, bz.window_ctx);
+    refused = bz_tell_app(w ? w->label : "main", event, json);
+    w = bz_win_by_serial(serial);
     /* Page gets bezel:<event> when it has window:control (except native-only events). */
     if (w && w->view &&
         strcmp(event, "closed") && strcmp(event, "quit-requested") &&
@@ -2315,6 +2379,7 @@ static HRESULT STDMETHODCALLTYPE BzCtrlH_Invoke(
 
     if (SUCCEEDED(ICoreWebView2_get_Settings(w->view, &settings)) && settings) {
         BOOL dev = bz.cfg.devtools != 0;
+        ICoreWebView2Settings3 *s3 = NULL;
         ICoreWebView2Settings_put_AreDevToolsEnabled(settings, dev);
         ICoreWebView2Settings_put_AreDefaultContextMenusEnabled(settings, dev);
         ICoreWebView2Settings_put_IsStatusBarEnabled(settings, FALSE);
@@ -2322,6 +2387,12 @@ static HRESULT STDMETHODCALLTYPE BzCtrlH_Invoke(
         ICoreWebView2Settings_put_AreHostObjectsAllowed(settings, FALSE);
         if (bezel__g.headless)
             ICoreWebView2Settings_put_AreDefaultScriptDialogsEnabled(settings, FALSE);
+        /* F5, Ctrl+R, Ctrl+P ...; copy, paste, undo and the like stay. */
+        if (SUCCEEDED(ICoreWebView2Settings_QueryInterface(
+                settings, &BZ_IID_ICoreWebView2Settings3, (void **)&s3)) && s3) {
+            ICoreWebView2Settings3_put_AreBrowserAcceleratorKeysEnabled(s3, dev);
+            ICoreWebView2Settings3_Release(s3);
+        }
         ICoreWebView2Settings_Release(settings);
     }
 
@@ -2391,6 +2462,10 @@ static HRESULT STDMETHODCALLTYPE BzCtrlH_Invoke(
     {
         ICoreWebView2PermissionRequestedEventHandler *h = BzPermH_new(serial);
         if (h) { ICoreWebView2_add_PermissionRequested(w->view, h, &token); IUnknown_Release((IUnknown *)h); }
+    }
+    {
+        ICoreWebView2AcceleratorKeyPressedEventHandler *h = BzKeyH_new(serial);
+        if (h) { ICoreWebView2Controller_add_AcceleratorKeyPressed(controller, h, &token); IUnknown_Release((IUnknown *)h); }
     }
     if (bezel__g.headless) {
         ICoreWebView2ScriptDialogOpeningEventHandler *h = BzDlgH_new(serial);
@@ -2967,10 +3042,12 @@ static const char *bz_create_window(const char *label, const BezelWindowConfig *
 
 static BOOL bz_may_close(BezelWin *w)
 {
+    uint32_t serial;
     if (!w || !w->active) return TRUE;
-    if (bz.window_handler &&
-        bz.window_handler(w->label, "close-requested", "{}", bz.window_ctx))
-        return FALSE;
+    serial = w->serial;
+    if (bz_tell_app(w->label, "close-requested", "{}")) return FALSE;
+    w = bz_win_by_serial(serial);
+    if (!w) return FALSE; /* the app has closed it itself */
     if (w->close_guard) {
         if (w->view && (bezel__caps_for(w->label) & BEZEL_CAP_WINDOW_CONTROL)) {
             char *js = bezel__event_js("bezel:close-requested", "{}");
@@ -3017,13 +3094,12 @@ static void bz_destroy_win(BezelWin *w)
         w->hwnd = NULL;
         DestroyWindow(h);
     }
-    w->active = FALSE;
-    if (bz.window_handler)
-        bz.window_handler(w->label, "closed", "{}", bz.window_ctx);
     free(w->url);
     free(w->options_json);
     w->url = NULL;
     w->options_json = NULL;
+    w->active = FALSE;
+    bz_tell_app(w->label, "closed", "{}");
     if (is_main && !bz.stopping) bz_shutdown(bz.exit_code);
 }
 
@@ -4112,12 +4188,19 @@ static void bz_dialog_set_filters(IFileDialog *dlg, const char *extensions_csv)
     IFileDialog_SetFileTypes(dlg, n, specs);
 }
 
+/* The window whose call is being answered, or else the main one. */
+static HWND bz_dialog_owner(void)
+{
+    BezelWin *w = bz_on_main_thread() ? bz_win_by_serial(bezel__g.serial) : NULL;
+    if (!w) w = bz_win_by_label("main");
+    return w ? w->hwnd : NULL;
+}
+
 static char *bz_run_open_dialog(const char *title, const char *extensions_csv,
                                 const char *default_path, BOOL directory,
                                 BOOL multiple, BOOL as_json)
 {
-    BezelWin *main_win = bz_win_by_label("main");
-    HWND owner = main_win ? main_win->hwnd : NULL;
+    HWND owner = bz_dialog_owner();
     IFileOpenDialog *dlg = NULL;
     HRESULT hr;
     char *result = NULL;
@@ -4217,8 +4300,7 @@ static char *bz_run_open_dialog(const char *title, const char *extensions_csv,
 static char *bz_run_save_dialog(const char *title, const char *default_name,
                                 const char *default_path, BOOL as_json)
 {
-    BezelWin *main_win = bz_win_by_label("main");
-    HWND owner = main_win ? main_win->hwnd : NULL;
+    HWND owner = bz_dialog_owner();
     IFileSaveDialog *dlg = NULL;
     HRESULT hr;
     char *result = NULL;
@@ -4283,72 +4365,204 @@ static char *bz_run_save_dialog(const char *title, const char *default_name,
 
 /* ---- Single Instance (Named Mutex + Named Pipe) ------------------------ */
 
+#define BZ_SI_MAX 65536   /* bytes of a message */
+#define BZ_SI_MS 2000     /* for one message, on both sides */
+#define BZ_SI_WAIT 5000   /* for an instance that starts or quits */
+
+/* Connects ('c'), reads ('r') or writes ('w'), for `ms` at most and not after
+ * si_stop. */
+static BOOL bz_si_io(HANDLE pipe, char op, void *buf, DWORD len, DWORD *done,
+                     DWORD ms)
+{
+    OVERLAPPED ov;
+    HANDLE wait[2];
+    DWORD n = 0, err;
+    BOOL ok;
+
+    memset(&ov, 0, sizeof ov);
+    ov.hEvent = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (!ov.hEvent) return FALSE;
+    ok = op == 'c' ? ConnectNamedPipe(pipe, &ov)
+       : op == 'r' ? ReadFile(pipe, buf, len, NULL, &ov)
+                   : WriteFile(pipe, buf, len, NULL, &ov);
+    err = ok ? ERROR_SUCCESS : GetLastError();
+    if (ok || err == ERROR_IO_PENDING) {
+        wait[0] = ov.hEvent;
+        wait[1] = bz.si_stop;
+        ok = WaitForMultipleObjects(bz.si_stop ? 2 : 1, wait, FALSE, ms) ==
+             WAIT_OBJECT_0;
+        if (!ok) CancelIoEx(pipe, &ov);
+        ok = GetOverlappedResult(pipe, &ov, &n, TRUE) && ok;
+    } else {
+        ok = op == 'c' && err == ERROR_PIPE_CONNECTED;
+    }
+    CloseHandle(ov.hEvent);
+    if (done) *done = n;
+    return ok;
+}
+
+static DWORD bz_si_left(ULONGLONG end)
+{
+    ULONGLONG now = GetTickCount64();
+    return now < end ? (DWORD)(end - now) : 0;
+}
+
+/* One launch: JSON and a 0 byte. The answer is one byte, once the app has it. */
+static void bz_si_receive(HANDLE pipe)
+{
+    ULONGLONG end = GetTickCount64() + BZ_SI_MS;
+    char *buf = (char *)malloc(BZ_SI_MAX), ack = 1;
+    DWORD total = 0, got = 0;
+
+    if (!buf) return;
+    while (total < BZ_SI_MAX && (!total || buf[total - 1])) {
+        if (!bz_si_io(pipe, 'r', buf + total, BZ_SI_MAX - total, &got,
+                      bz_si_left(end)) || !got)
+            break;
+        total += got;
+    }
+    if (total && !buf[total - 1] && bezel__json_valid(buf) && !bz.stopping) {
+        if (bz.msg_hwnd &&
+            PostMessageW(bz.msg_hwnd, BZ_WM_INSTANCE, 0, (LPARAM)buf)) {
+            buf = NULL;
+        } else if (!bz.msg_hwnd && !bz.si_pending_json) {
+            bz.si_pending_json = buf;
+            buf = NULL;
+        }
+        /* Disconnecting drops what is unread: wait until the other side closes. */
+        if (!buf && bz_si_io(pipe, 'w', &ack, 1, NULL, bz_si_left(end)))
+            bz_si_io(pipe, 'r', &ack, 1, NULL, bz_si_left(end));
+    }
+    free(buf);
+}
+
 static DWORD WINAPI bz_si_thread_proc(LPVOID arg)
 {
+    SECURITY_ATTRIBUTES sa = { sizeof sa, bz.si_sd, FALSE };
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    DWORD pause = 100;
     (void)arg;
-    while (!InterlockedCompareExchange(&bz.si_stop, 0, 0)) {
-        HANDLE pipe = CreateNamedPipeW(
-            bz.si_pipe_name, PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
-            PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
-                PIPE_REJECT_REMOTE_CLIENTS,
-            1, 0, 65536, 0, NULL);
-        if (pipe == INVALID_HANDLE_VALUE) {
-            Sleep(50);
+    while (WaitForSingleObject(bz.si_stop, 0) == WAIT_TIMEOUT) {
+        /* Kept from one launch to the next, so that nobody else gets the name. */
+        if (pipe == INVALID_HANDLE_VALUE)
+            pipe = CreateNamedPipeW(
+                bz.si_pipe_name,
+                PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE |
+                    FILE_FLAG_OVERLAPPED,
+                PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT |
+                    PIPE_REJECT_REMOTE_CLIENTS,
+                1, 16, BZ_SI_MAX, 0, &sa);
+        if (pipe != INVALID_HANDLE_VALUE &&
+            bz_si_io(pipe, 'c', NULL, 0, NULL, INFINITE)) {
+            bz_si_receive(pipe);
+            DisconnectNamedPipe(pipe);
             continue;
         }
-        bz.si_pipe = pipe;
-        if (ConnectNamedPipe(pipe, NULL) || GetLastError() == ERROR_PIPE_CONNECTED) {
-            if (!InterlockedCompareExchange(&bz.si_stop, 0, 0)) {
-                char *buf = (char *)malloc(65537);
-                if (buf) {
-                    DWORD total = 0, got = 0;
-                    while (total < 65536 &&
-                           ReadFile(pipe, buf + total, 65536 - total, &got, NULL) &&
-                           got > 0)
-                        total += got;
-                    buf[total] = 0;
-                    if (total > 0 && bezel__json_valid(buf)) {
-                        if (bz.msg_hwnd &&
-                            PostMessageW(bz.msg_hwnd, BZ_WM_INSTANCE, 0, (LPARAM)buf))
-                            buf = NULL;
-                        else if (!bz.si_pending_json) {
-                            bz.si_pending_json = buf;
-                            buf = NULL;
-                        }
-                    }
-                    free(buf);
-                }
-            }
-            DisconnectNamedPipe(pipe);
-        }
-        bz.si_pipe = NULL;
-        CloseHandle(pipe);
+        if (WaitForSingleObject(bz.si_stop, 0) != WAIT_TIMEOUT) break;
+        if (pause == 100)
+            fprintf(stderr, "bezel: later launches cannot reach this one (%lu)\n",
+                    (unsigned long)GetLastError());
+        if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
+        pipe = INVALID_HANDLE_VALUE;
+        WaitForSingleObject(bz.si_stop, pause);
+        if (pause < 10000) pause *= 2;
     }
+    if (pipe != INVALID_HANDLE_VALUE) CloseHandle(pipe);
     return 0;
 }
 
 static void bz_stop_single_instance(void)
 {
-    if (!bz.si_mutex && !bz.si_thread) return;
-    InterlockedExchange(&bz.si_stop, 1);
-    if (bz.si_pipe_name[0]) {
-        /* Wake blocking ConnectNamedPipe cleanly. */
-        HANDLE poke = CreateFileW(bz.si_pipe_name, GENERIC_WRITE, 0, NULL,
-                                  OPEN_EXISTING, 0, NULL);
-        if (poke != INVALID_HANDLE_VALUE) CloseHandle(poke);
-    }
+    if (!bz.si_mutex) return;
+    SetEvent(bz.si_stop);
     if (bz.si_thread) {
-        WaitForSingleObject(bz.si_thread, 1000);
+        WaitForSingleObject(bz.si_thread, INFINITE);
         CloseHandle(bz.si_thread);
         bz.si_thread = NULL;
     }
-    if (bz.si_mutex) {
-        ReleaseMutex(bz.si_mutex);
-        CloseHandle(bz.si_mutex);
-        bz.si_mutex = NULL;
-    }
+    CloseHandle(bz.si_stop);
+    bz.si_stop = NULL;
+    ReleaseMutex(bz.si_mutex);
+    CloseHandle(bz.si_mutex);
+    bz.si_mutex = NULL;
     free(bz.si_pending_json);
     bz.si_pending_json = NULL;
+}
+
+/* 1: the first instance has the message. 0: not yet. -1: the pipe is not ours. */
+static int bz_si_hand_over(const char *payload)
+{
+    ULONGLONG end = GetTickCount64() + BZ_SI_MS;
+    PSECURITY_DESCRIPTOR sd = NULL;
+    PSID owner = NULL, me = NULL;
+    BOOL dflt;
+    char ack = 0;
+    int rc = -1;
+    HANDLE pipe = CreateFileW(
+        bz.si_pipe_name, GENERIC_READ | GENERIC_WRITE, 0, NULL, OPEN_EXISTING,
+        SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | FILE_FLAG_OVERLAPPED,
+        NULL);
+
+    if (pipe == INVALID_HANDLE_VALUE)
+        return GetLastError() == ERROR_ACCESS_DENIED ? -1 : 0;
+    /* The owner is the user of the process that made the pipe. Nobody can name
+     * another user there, while a process id can be used again. */
+    if (GetSecurityInfo(pipe, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION,
+                        &owner, NULL, NULL, NULL, &sd) == ERROR_SUCCESS &&
+        owner && GetSecurityDescriptorOwner(bz.si_sd, &me, &dflt) && me &&
+        EqualSid(owner, me))
+        rc = bz_si_io(pipe, 'w', (void *)payload, (DWORD)strlen(payload) + 1,
+                      NULL, bz_si_left(end)) &&
+             bz_si_io(pipe, 'r', &ack, 1, NULL, bz_si_left(end)) && ack == 1;
+    LocalFree(sd);
+    CloseHandle(pipe);
+    return rc;
+}
+
+/* An app without a console must not just vanish. */
+static int bz_si_failed(const WCHAR *why)
+{
+    WCHAR exe[MAX_PATH] = L"";
+    fprintf(stderr, "bezel: %ls\n", why);
+    if (bezel__g.headless) return -1;
+    GetModuleFileNameW(NULL, exe, MAX_PATH - 1);
+    PathStripPathW(exe);
+    PathRemoveExtensionW(exe);
+    MessageBoxW(NULL, why, exe, MB_OK | MB_ICONERROR | MB_SETFOREGROUND);
+    return -1;
+}
+
+/* Names this user in this session, and lets only this user in. */
+static BOOL bz_si_names(const WCHAR *id, WCHAR *mutex_name, size_t cap)
+{
+    union { TOKEN_USER user; BYTE room[sizeof(TOKEN_USER) + SECURITY_MAX_SID_SIZE]; } t;
+    WCHAR sddl[400];
+    LPWSTR sid = NULL;
+    HANDLE token = NULL;
+    DWORD n, session = 0;
+    BOOL ok;
+
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return FALSE;
+    ok = GetTokenInformation(token, TokenUser, &t, sizeof t, &n) &&
+         ConvertSidToStringSidW(t.user.User.Sid, &sid) &&
+         ProcessIdToSessionId(GetCurrentProcessId(), &session);
+    CloseHandle(token);
+    if (ok) {
+        _snwprintf(mutex_name, cap, L"Local\\BezelSI_%ls_%ls", id, sid);
+        mutex_name[cap - 1] = 0;
+        _snwprintf(bz.si_pipe_name, ARRAYSIZE(bz.si_pipe_name),
+                   L"\\\\.\\pipe\\BezelSI_%ls_%ls_%lu", id, sid,
+                   (unsigned long)session);
+        bz.si_pipe_name[ARRAYSIZE(bz.si_pipe_name) - 1] = 0;
+        _snwprintf(sddl, ARRAYSIZE(sddl), L"O:%lsD:P(A;;GA;;;%ls)", sid, sid);
+        sddl[ARRAYSIZE(sddl) - 1] = 0;
+        LocalFree(bz.si_sd);
+        bz.si_sd = NULL;
+        ok = ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl, SDDL_REVISION_1, &bz.si_sd, NULL);
+    }
+    LocalFree(sid);
+    return ok;
 }
 
 static char *bz_build_si_payload(int argc, const char *const *argv)
@@ -4442,14 +4656,16 @@ static LRESULT CALLBACK bz_msg_wndproc(HWND hwnd, UINT msg, WPARAM wparam,
         if (!bz.stopping && w && w->active) {
             const char *old_from = bezel__g.from;
             uint32_t old_serial = bezel__g.serial;
-            char *reply;
-            bezel__g.from = strcmp(w->label, "main") ? w->label : NULL;
-            bezel__g.serial = w->serial;
+            char label[sizeof w->label], *reply;
+            /* A dialog runs a loop: w may close and its slot get another window. */
+            memcpy(label, w->label, sizeof label);
+            bezel__g.from = strcmp(label, "main") ? label : NULL;
+            bezel__g.serial = serial;
             reply = bezel__dispatch(text);
             bezel__g.from = old_from;
             bezel__g.serial = old_serial;
             if (reply) {
-                bz_exec_win(w, reply);
+                bz_exec_win(bz_win_by_serial(serial), reply);
                 bezel_free(reply);
             }
         }
@@ -4800,9 +5016,11 @@ int bezel_set_menu_options(const char *json)
 
 int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
 {
-    WCHAR clean_id[96], mutex_name[160];
+    WCHAR clean_id[96], mutex_name[300];
+    SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, FALSE };
     size_t i, j = 0;
-    ULONGLONG deadline;
+    ULONGLONG deadline = GetTickCount64() + BZ_SI_WAIT;
+    char *payload = NULL;
 
     if (!app_id || !*app_id) return -1;
     for (i = 0; app_id[i] && j < ARRAYSIZE(clean_id) - 1; i++) {
@@ -4814,44 +5032,40 @@ int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
             clean_id[j++] = L'_';
     }
     clean_id[j] = 0;
-    _snwprintf(mutex_name, ARRAYSIZE(mutex_name), L"Local\\BezelSI_%ls", clean_id);
-    mutex_name[ARRAYSIZE(mutex_name) - 1] = 0;
-    _snwprintf(bz.si_pipe_name, ARRAYSIZE(bz.si_pipe_name),
-               L"\\\\.\\pipe\\BezelSI_%ls", clean_id);
-    bz.si_pipe_name[ARRAYSIZE(bz.si_pipe_name) - 1] = 0;
+    if (!bz_si_names(clean_id, mutex_name, ARRAYSIZE(mutex_name)))
+        return bz_si_failed(L"The app cannot tell who is using it.");
+    sa.lpSecurityDescriptor = bz.si_sd;
 
-    deadline = GetTickCount64() + 5000;
     for (;;) {
-        HANDLE m = CreateMutexW(NULL, TRUE, mutex_name);
-        if (!m) return -1;
-        if (GetLastError() != ERROR_ALREADY_EXISTS) {
+        HANDLE m = CreateMutexW(&sa, TRUE, mutex_name);
+        int sent;
+        if (m && GetLastError() != ERROR_ALREADY_EXISTS) {
             /* We are the first instance. */
+            free(payload);
             bz.si_mutex = m;
-            InterlockedExchange(&bz.si_stop, 0);
-            bz.si_thread = CreateThread(NULL, 0, bz_si_thread_proc, NULL, 0, NULL);
+            bz.si_stop = CreateEventW(NULL, TRUE, FALSE, NULL);
+            if (bz.si_stop)
+                bz.si_thread = CreateThread(NULL, 0, bz_si_thread_proc, NULL, 0, NULL);
             return 1;
         }
-        CloseHandle(m);
+        if (m) CloseHandle(m);
 
-        /* Another instance holds the mutex: try to hand off args over the pipe. */
-        {
-            HANDLE pipe = CreateFileW(bz.si_pipe_name, GENERIC_WRITE, 0, NULL,
-                                      OPEN_EXISTING, 0, NULL);
-            if (pipe != INVALID_HANDLE_VALUE) {
-                char *payload = bz_build_si_payload(argc, argv);
-                if (payload) {
-                    DWORD written = 0;
-                    WriteFile(pipe, payload, (DWORD)strlen(payload), &written, NULL);
-                    FlushFileBuffers(pipe);
-                    free(payload);
-                }
-                CloseHandle(pipe);
-                return 0;
-            }
+        /* Another instance holds the mutex: hand the arguments over. */
+        if (!payload) payload = bz_build_si_payload(argc, argv);
+        sent = m && payload ? bz_si_hand_over(payload) : -1;
+        if (sent == 1) {
+            free(payload);
+            return 0;
         }
-        if (GetTickCount64() >= deadline) return -1;
-        WaitNamedPipeW(bz.si_pipe_name, 100);
-        Sleep(50);
+        if (GetTickCount64() >= deadline) {
+            free(payload);
+            return bz_si_failed(
+                sent ? L"Another program uses the name of this app. The app "
+                       L"cannot tell whether it is already running."
+                     : L"The app is already running, but it does not answer. "
+                       L"Quit it and start it again.");
+        }
+        Sleep(100);
     }
 }
 
