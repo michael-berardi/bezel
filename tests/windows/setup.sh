@@ -103,6 +103,28 @@ code "$APP/Uninstall.exe" /S >/dev/null
 gone "$APP/Uninstall.exe"
 rm -rf "$APP"
 
+# From an installer of another kind, whose app runs this one with /S and waits for it.
+OTHER='HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\Rev'
+code $S/app1.exe /S >/dev/null
+rm -f "$APP/Uninstall.list" "$C/ran.txt"
+cp "$APP/App.exe" "$C/App.exe"
+"$W64" reg delete "$KEY" /f >/dev/null 2>&1
+"$W64" reg add "$OTHER" /v InstallLocation /t REG_SZ /d "\"$WAPP\"" /f >/dev/null 2>&1
+"$W64" "$C/App.exe" wait >/dev/null 2>&1 &
+"$W64" "$APP/App.exe" wait >/dev/null 2>&1 &
+sleep 3
+check "the app of another installer is ended for the update" [ "$(code $S/app2.exe /S)" = 0 ]
+sleep 1
+check "and the new version started" relaunched "App.exe v2"
+check "a program of the same name elsewhere runs on" [ "$("$W64" tasklist 2>/dev/null | grep -c '^App.exe')" = 1 ]
+check "its entry is gone" [ -z "$("$W64" reg query "$OTHER" 2>/dev/null | grep InstallLocation)" ]
+check "and there is a new one" [ "$(version)" = 2.0.0 ]
+quit App.exe
+rm -f "$C/App.exe"
+code "$APP/Uninstall.exe" /S >/dev/null
+gone "$APP/Uninstall.exe"
+rm -rf "$APP"
+
 # /small is a disk of 600 KB.
 check "installs on a small disk" [ "$(code $S/app1.exe /S '/D=Z:\small\app')" = 0 ]
 tree /small/app > /tmp/before

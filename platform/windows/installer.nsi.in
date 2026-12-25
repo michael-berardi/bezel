@@ -18,6 +18,7 @@ Var Path
 Var Failed
 Var Lost
 Var Tries
+Var Launch
 Page directory
 Page instfiles
 UninstPage uninstConfirm
@@ -141,6 +142,41 @@ Function PutBack
     ${EndIf}
   ${EndIf}
 FunctionEnd
+; An app that came with an installer of another kind may run this one with /S and quit only when it is done, as those of Tauri
+; do: their setup ends the app. So does this, once, and starts the new version.
+Function EndOther
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@" "InstallLocation"
+  ${IfNot} ${Silent}
+  ${OrIf} "@NAME@" == "@ID@"
+    Return
+  ${EndIf}
+  ${If} $1 != "$INSTDIR"
+  ${AndIf} $1 != '"$INSTDIR"'
+    Return
+  ${EndIf}
+  System::Call 'kernel32::CreateToolhelp32Snapshot(i 2, i 0) p .r1'
+  System::Alloc 556 ; PROCESSENTRY32W
+  Pop $2
+  System::Call '*$2(i 556)'
+  System::Call 'kernel32::Process32FirstW(p r1, p r2) i .r3'
+  ${DoWhile} $3 <> 0
+    System::Call '*$2(i, i, i .r4, p, i, i, i, i, i, &w260 .r5)'
+    ${If} $5 == "@EXE@"
+      ; Look at its path, end it, wait for that.
+      System::Call 'kernel32::OpenProcess(i 0x101001, i 0, i r4) p .r5'
+      System::Call 'kernel32::QueryFullProcessImageNameW(p r5, i 0, w .r4, *i ${NSIS_MAX_STRLEN})'
+      ${If} $4 == "$INSTDIR\@EXE@"
+        System::Call 'kernel32::TerminateProcess(p r5, i 1)'
+        System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
+        StrCpy $Launch "launch"
+      ${EndIf}
+      System::Call 'kernel32::CloseHandle(p r5)'
+    ${EndIf}
+    System::Call 'kernel32::Process32NextW(p r1, p r2) i .r3'
+  ${Loop}
+  System::Call 'kernel32::CloseHandle(p r1)'
+  System::Free $2
+FunctionEnd
 Function .onInstFailed
   SetOutPath "$INSTDIR"
   RMDir /r "${NEW}"
@@ -166,6 +202,13 @@ Section "Install"
   GetFunctionAddress $R1 Keep
   Call Walk
   FileClose $R3
+  ${GetParameters} $0
+  ClearErrors
+  ${GetOptions} $0 "/LAUNCH" $0
+  ${IfNot} ${Errors}
+    StrCpy $Launch "launch"
+  ${EndIf}
+  Call EndOther
   ; Self-update: wait up to 10 s for a running copy to exit.
   StrCpy $Tries 0
   StrCpy $Lost ""
@@ -197,21 +240,13 @@ Section "Install"
     ${EndIf}
     Sleep 250
   ${Loop}
-  ${GetParameters} $0
-  ClearErrors
-  ${GetOptions} $0 "/LAUNCH" $0
-  ${If} ${Errors}
-    StrCpy $0 ""
-  ${Else}
-    StrCpy $0 "launch"
-  ${EndIf}
   ${If} $Failed != ""
     StrCpy $2 $Failed
     ; The old version is whole. It quit for this update: start it again.
     StrCpy $Failed ""
     StrCpy $Path "@EXE@"
     Call Check
-    ${If} $0 == "launch"
+    ${If} $Launch == "launch"
     ${AndIf} $Failed == ""
       Exec "$\"$INSTDIR\@EXE@$\""
     ${EndIf}
@@ -236,7 +271,7 @@ Section "Install"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoRepair" 1
   SetErrorLevel 0
-  ${If} $0 == "launch"
+  ${If} $Launch == "launch"
     Exec "$\"$INSTDIR\@EXE@$\""
   ${EndIf}
 SectionEnd

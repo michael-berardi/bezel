@@ -145,6 +145,9 @@ bezel build  --target x86_64-pc-windows-gnu --release --no-bundle -o out/MyApp.e
   `/LAUNCH` is passed. If a file stays in use or the disk is full, it changes
   nothing and ends with exit code 3; with `/LAUNCH` it starts the old version
   again, unless that still runs.
+- An app that was installed by another kind of installer, such as Tauri's, may run
+  the new setup with `/S` and wait for it. The installer finds that installer's
+  entry under the app's name, ends the app itself, and starts the new version.
 - Files that a new version no longer has are removed. The installer knows them from
   the old version's `Uninstall.list`. Other files in the app's folder stay, also
   when the app is uninstalled.

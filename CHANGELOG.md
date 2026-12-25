@@ -13,6 +13,8 @@ Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed
 
 ### Good to know
 - Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing. After an update on Linux, the version before comes back then.
+- An update on Windows replaces all files of the app or none, and takes away files that the new version no longer has. It also takes over from a setup program made by Tauri.
+- A menu's shortcuts work on Windows while the page has the keyboard. The browser's own, such as F5 and Ctrl+P, do nothing unless `devtools` is on.
 - Setup programs are not signed yet; sign them with your own certificate.
 
 ## 0.6.2 - 2026-12-25
