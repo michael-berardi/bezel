@@ -301,6 +301,16 @@ grep -q 'apt install libwebkit2gtk-4.1-0' "$tmp/log" && grep -q 'version you had
 if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
 echo "PASS AppRun says what is missing, and an update gives the version before back"
 
+# An update is started by the version before: what points into its folder is gone, everything else stays.
+mkdir -p "$tmp/.mount_new/usr/bin"
+cp "$tmp/AppDir/AppRun" "$tmp/.mount_new/AppRun"
+printf '#!/bin/sh\nprintf "%%s|" "$APPDIR" "$XDG_DATA_DIRS" "$LD_LIBRARY_PATH" "${GTK_PATH-none}" "${GTK_THEME-none}" "$OWN" "$1"\n' >"$tmp/.mount_new/usr/bin/linux-bundle"
+chmod +x "$tmp/.mount_new/usr/bin/linux-bundle"
+told=$(env APPDIR=/tmp/.mount_old XDG_DATA_DIRS="/tmp/.mount_old/usr/share:/usr/share:/a b/*" LD_LIBRARY_PATH=/tmp/.mount_old/usr/lib:/opt/lib \
+    GTK_PATH=/tmp/.mount_old/usr/lib/gtk-3.0 GTK_EXE_PREFIX=/tmp/.mount_old/usr GTK_THEME=Adwaita:light OWN="$tmp/.mount_new/x" "$tmp/.mount_new/AppRun" "a  b")
+[[ $told == "$tmp/.mount_new|/usr/share:/a b/*|/opt/lib|none|none|$tmp/.mount_new/x|a  b|" ]] || fail "AppRun keeps what points to the version before: <$told>"
+echo "PASS AppRun lets go of the version before"
+
 # On native Linux (non-Rosetta), execute the AppImage binary itself via --appimage-extract-and-run.
 # Under Rosetta 2 x86_64 emulation, binfmt_misc rejects AI\x02 in EI_PAD, so run AppDir/AppRun directly.
 runner=("$tmp/AppDir/AppRun")

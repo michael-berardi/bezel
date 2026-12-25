@@ -430,6 +430,22 @@ fn app_run_script(id: String, name: String, main: String) -> String {
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
 # Started unpacked, out of another AppImage: that one's name is not ours.
 [ "$APPDIR" = "$HERE" ] || unset APPIMAGE
+# An update is started by the version before, whose folder goes away with it: nothing may point there.
+set -f
+for var in $(env | sed -n 's|^\([A-Za-z_][A-Za-z_0-9]*\)=.*/\.mount_.*|\1|p'); do
+  eval "old=\$$var" new=
+  IFS=:
+  for part in $old; do
+    case $part in
+      "$HERE"|"$HERE"/*) ;;
+      */.mount_*) [ "$var" != GTK_EXE_PREFIX ] || unset GTK_THEME GDK_BACKEND; continue ;;
+    esac
+    new="$new${new:+:}$part"
+  done
+  unset IFS
+  if [ -n "$new" ]; then export "$var=$new"; else unset "$var"; fi
+done
+set +f
 export APPDIR="$HERE" BEZEL_BUNDLE_ID=@ID@
 export PATH="$HERE/usr/bin:${PATH:-/usr/bin:/bin}"
 [ ! -d "$HERE/usr/lib" ] || export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"

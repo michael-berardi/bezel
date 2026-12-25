@@ -168,7 +168,7 @@ Function EndOther
       ${If} $4 == "$INSTDIR\@EXE@"
         System::Call 'kernel32::TerminateProcess(p r5, i 1)'
         System::Call 'kernel32::WaitForSingleObject(p r5, i 5000)'
-        StrCpy $Launch "launch"
+        StrCpy $Launch "explorer"
       ${EndIf}
       System::Call 'kernel32::CloseHandle(p r5)'
     ${EndIf}
@@ -176,6 +176,14 @@ Function EndOther
   ${Loop}
   System::Call 'kernel32::CloseHandle(p r1)'
   System::Free $2
+FunctionEnd
+; The app that EndOther ended has left a PowerShell window that waits for this program and all it starts: so Explorer starts the new one.
+Function Launch
+  ${If} $Launch == "launch"
+    Exec "$\"$INSTDIR\@EXE@$\""
+  ${ElseIf} $Launch == "explorer"
+    Exec "$\"$WINDIR\explorer.exe$\" $\"$INSTDIR\@EXE@$\""
+  ${EndIf}
 FunctionEnd
 Function .onInstFailed
   SetOutPath "$INSTDIR"
@@ -246,9 +254,8 @@ Section "Install"
     StrCpy $Failed ""
     StrCpy $Path "@EXE@"
     Call Check
-    ${If} $Launch == "launch"
-    ${AndIf} $Failed == ""
-      Exec "$\"$INSTDIR\@EXE@$\""
+    ${If} $Failed == ""
+      Call Launch
     ${EndIf}
     Abort "$2 cannot be replaced, so nothing was changed. Quit @NAME@ and start this again."
   ${EndIf}
@@ -271,9 +278,7 @@ Section "Install"
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoRepair" 1
   SetErrorLevel 0
-  ${If} $Launch == "launch"
-    Exec "$\"$INSTDIR\@EXE@$\""
-  ${EndIf}
+  Call Launch
 SectionEnd
 
 Function un.Remove
