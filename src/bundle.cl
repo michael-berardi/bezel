@@ -193,6 +193,7 @@ fn plist_problem(root: String, path: String) -> String {
 // Everything that can be refused before the compiler runs.
 pub fn problem(b: Bundle, root: String, name: String, version: String, media: i64) -> String {
     if name.contains("/") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.len() > 200 { return "[app] name cannot name a bundle"; }
+    #[cfg(target_os = "macos")]
     if !digits(version, 3) && b.number == "" { return "[app] version is not one to three numbers, so set build in [bundle]"; }
     let mut files: Vec<String> = Vec::new();
     if b.icon != "" { files.push(b.icon.clone()); }
@@ -201,6 +202,16 @@ pub fn problem(b: Bundle, root: String, name: String, version: String, media: i6
     for path in files { if inside(root.clone(), path.clone()) == "" { return "missing or unsafe file: " + path; } }
     for path in b.helpers.clone() {
         if unsafe { bezel_program_kind(inside(root.clone(), path.clone())) } != 1 { return "helpers are compiled programs; put scripts in [bundle.resources]: " + path; }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        if b.icon != "" && !b.icon.ends_with(".png") { return "Linux AppImage icon must be a .png file"; }
+        let arch = std::env::arch();
+        if arch != "x86_64" && arch != "aarch64" { return "Linux AppImage is supported on x86_64 and aarch64 only"; }
+        let mut check: Vec<String> = Vec::new();
+        check.push("-version");
+        if tool("mksquashfs", check, "") != "" { return "cannot find mksquashfs (install squashfs-tools)"; }
+        return "";
     }
     if b.plist != "" {
         let why = plist_problem(root.clone(), b.plist.clone());
@@ -336,8 +347,271 @@ fn sign_tree(s: Signer, dir: String) -> String {
     ""
 }
 
+// ---- Linux AppImage bundling (no FUSE, pinned type-2 runtime) -------------
+
+#[cfg(target_os = "linux")]
+fn linux_copy(from: String, to: String) -> String {
+    let mut args: Vec<String> = Vec::new();
+    args.push("-a");
+    if crate::kind(from.clone()) == 2 && crate::kind(to.clone()) == 2 {
+        args.push(from + "/.");
+        args.push(to);
+    } else {
+        args.push("-T");
+        args.push(from);
+        args.push(to);
+    }
+    tool("/bin/cp", args, "")
+}
+
+#[cfg(target_os = "linux")]
+fn check_links(root_dir: String, dir: String) -> String {
+    for name in std::fs::read_dir(dir.clone()).unwrap() {
+        let path = crate::join(dir.clone(), name);
+        let short = path.slice(root_dir.len() + 1, path.len());
+        let kind = crate::kind(path.clone());
+        if kind == 2 {
+            let why = check_links(root_dir.clone(), path);
+            if why != "" { return why; }
+        } else if kind != 1 {
+            if !std::fs::canonicalize(path).starts_with(root_dir.clone() + "/") {
+                return "a link to something outside the bundle, or to nothing: " + short;
+            }
+        }
+    }
+    ""
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_category(cat: String) -> String {
+    if cat == "developer-tools" { return "Development;"; }
+    if cat == "productivity" || cat == "business" { return "Office;"; }
+    if cat == "graphics-design" || cat == "photography" { return "Graphics;"; }
+    if cat == "music" || cat == "video" { return "AudioVideo;"; }
+    if cat == "games" { return "Game;"; }
+    if cat == "education" || cat == "reference" { return "Education;"; }
+    if cat == "finance" { return "Office;Finance;"; }
+    if cat == "social-networking" { return "Network;"; }
+    "Utility;"
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_escape(s: String) -> String {
+    s.replace("\\", "\\\\").replace("\n", " ").replace("\r", " ")
+}
+
+#[cfg(target_os = "linux")]
+fn shell_quote(s: String) -> String {
+    "'" + s.replace("'", "'\\''") + "'"
+}
+
+#[cfg(target_os = "linux")]
+fn desktop_entry(b: Bundle, name: String, version: String, main: String) -> String {
+    let exec = if main.contains(" ") { "\"" + main + "\"" } else { main };
+    let icon = if b.icon != "" { b.identifier.clone() } else { "application-x-executable" };
+    let mut out: String = "[Desktop Entry]\nType=Application\n";
+    out.push_str("Name=" + desktop_escape(name) + "\n");
+    out.push_str("Exec=" + exec + "\n");
+    out.push_str("Icon=" + icon + "\n");
+    out.push_str("Categories=" + desktop_category(b.category) + "\n");
+    out.push_str("X-AppImage-Version=" + desktop_escape(version) + "\n");
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn app_run_script(id: String, main: String) -> String {
+    let mut out: String = "#!/bin/sh\nset -e\n";
+    out.push_str("HERE=\"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"\n");
+    out.push_str("export APPDIR=\"$HERE\"\n");
+    out.push_str("export BEZEL_BUNDLE_ID=" + shell_quote(id) + "\n");
+    out.push_str("export BEZEL_RESOURCE_DIR=\"$HERE/usr/share/resources\"\n");
+    out.push_str("export PATH=\"$HERE/usr/bin:${PATH:-/usr/bin:/bin}\"\n");
+    out.push_str("if [ -d \"$HERE/usr/lib\" ]; then\n");
+    out.push_str("  export LD_LIBRARY_PATH=\"$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n");
+    out.push_str("fi\n");
+    out.push_str("exec \"$HERE/usr/bin/\"");
+    // Append main safely via shell_quote concatenation: "$HERE/usr/bin/"'<main>'
+    out.push_str(shell_quote(main) + " \"$@\"\n");
+    out
+}
+
+#[cfg(target_os = "linux")]
+fn file_sha256(path: String) -> String {
+    let mut args: Vec<String> = Vec::new();
+    args.push(path);
+    let done = std::process::run("/usr/bin/sha256sum", args, "/");
+    if !done.ok { return ""; }
+    let out = done.stdout_str.trim();
+    if out.len() < 64 { return ""; }
+    out.slice(0, 64)
+}
+
+// Returns the verified AppImage type-2 runtime path, or "!error".
+// Pinned to AppImage/type2-runtime release 20251108 (MIT license).
+#[cfg(target_os = "linux")]
+fn appimage_runtime(sdk: String, work: String) -> String {
+    let arch = std::env::arch();
+    let expected = if arch == "x86_64" {
+        "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
+    } else if arch == "aarch64" {
+        "00cbdfcf917cc6c0ff6d3347d59e0ca1f7f45a6df1a428a0d6d8a78664d87444"
+    } else {
+        return "!unsupported AppImage architecture: " + arch;
+    };
+    let name = "runtime-" + arch.clone();
+
+    let env_path = std::env::var("BEZEL_APPIMAGE_RUNTIME").unwrap_or("");
+    if env_path != "" {
+        if crate::kind(env_path.clone()) != 1 { return "!BEZEL_APPIMAGE_RUNTIME not found: " + env_path; }
+        if file_sha256(env_path.clone()) != expected { return "!BEZEL_APPIMAGE_RUNTIME SHA-256 mismatch"; }
+        return env_path;
+    }
+
+    let mut cache_base = std::env::var("XDG_CACHE_HOME").unwrap_or("");
+    if cache_base == "" {
+        let home = std::env::var("HOME").unwrap_or("");
+        if home != "" { cache_base = crate::join(home, ".cache"); }
+    }
+    let cache_dir = if cache_base != "" { crate::join(cache_base, "bezel/appimage") } else { "" };
+
+    let mut candidates: Vec<String> = Vec::new();
+    candidates.push(crate::join(sdk, "appimage/" + name.clone()));
+    candidates.push("/usr/local/share/bezel/appimage/" + name.clone());
+    if cache_dir != "" { candidates.push(crate::join(cache_dir.clone(), name.clone())); }
+    for path in candidates {
+        if crate::kind(path.clone()) == 1 {
+            if file_sha256(path.clone()) == expected { return path; }
+            return "!cached AppImage runtime SHA-256 mismatch: " + path;
+        }
+    }
+
+    let url = "https://github.com/AppImage/type2-runtime/releases/download/20251108/" + name.clone();
+    let dl = crate::join(work, name.clone());
+    let mut args: Vec<String> = Vec::new();
+    args.push("--proto"); args.push("=https"); args.push("--tlsv1.2");
+    args.push("-fsSL"); args.push("-o"); args.push(dl.clone()); args.push(url);
+    let why = tool("curl", args, "");
+    if why != "" { return "!cannot download AppImage type-2 runtime (set BEZEL_APPIMAGE_RUNTIME for offline builds): " + why; }
+    if file_sha256(dl.clone()) != expected {
+        std::fs::remove_file(dl);
+        return "!downloaded AppImage type-2 runtime SHA-256 mismatch";
+    }
+    if cache_dir != "" && std::fs::create_dir_all(cache_dir.clone()).is_ok() {
+        let cached = crate::join(cache_dir, name);
+        let tmp_cache = cached.clone() + ".tmp";
+        if std::fs::copy(dl.clone(), tmp_cache.clone()).is_ok() {
+            if std::fs::rename(tmp_cache.clone(), cached.clone()).is_ok() { return cached; }
+            std::fs::remove_file(tmp_cache);
+        }
+    }
+    dl
+}
+
+#[cfg(target_os = "linux")]
+fn assemble_linux(b: Bundle, root: String, sdk: String, name: String, version: String, program: String, work: String, app: String) -> String {
+    let appdir = crate::join(work.clone(), "AppDir");
+    let bin_dir = crate::join(appdir.clone(), "usr/bin");
+    let resources = crate::join(appdir.clone(), "usr/share/resources");
+    let main = if b.executable == "" { name.clone() } else { b.executable.clone() };
+    if std::fs::create_dir_all(bin_dir.clone()).is_err() || std::fs::create_dir_all(resources.clone()).is_err() {
+        return "cannot create AppDir";
+    }
+    let main_dst = crate::join(bin_dir.clone(), main.clone());
+    if std::fs::rename(program, main_dst.clone()).is_err() { return "cannot move the program into AppDir"; }
+    let why_mode = tool("/bin/chmod", list("0755", main_dst), "");
+    if why_mode != "" { return why_mode; }
+
+    for path in b.helpers.clone() {
+        let to = crate::join(bin_dir.clone(), std::path::file_name(path.clone()));
+        if std::fs::exists(to.clone()) { return "two programs with one name: " + path; }
+        let why = linux_copy(inside(root.clone(), path), to.clone());
+        if why != "" { return why; }
+        let cm = tool("/bin/chmod", list("0755", to), "");
+        if cm != "" { return cm; }
+    }
+
+    let mut i: usize = 0;
+    while i < b.sources.len() {
+        let from = inside(root.clone(), b.sources[i].clone());
+        let to = crate::join(resources.clone(), b.targets[i].clone());
+        if std::fs::exists(to.clone()) && (crate::kind(from.clone()) == 1 || crate::kind(to.clone()) == 1) {
+            return "two resources with one name: " + b.targets[i].clone();
+        }
+        if std::fs::create_dir_all(std::path::parent(to.clone())).is_err() {
+            return "cannot create a folder for " + b.targets[i].clone();
+        }
+        let why = linux_copy(from, to);
+        if why != "" { return why; }
+        i += 1;
+    }
+
+    if b.icon != "" {
+        let src_icon = inside(root.clone(), b.icon.clone());
+        let root_icon = crate::join(appdir.clone(), b.identifier.clone() + ".png");
+        let dir_icon = crate::join(appdir.clone(), ".DirIcon");
+        let hicolor = crate::join(appdir.clone(), "usr/share/icons/hicolor/256x256/apps");
+        if std::fs::create_dir_all(hicolor.clone()).is_err() { return "cannot write icon folder"; }
+        let why1 = linux_copy(src_icon.clone(), root_icon.clone());
+        if why1 != "" { return why1; }
+        let why2 = linux_copy(src_icon.clone(), dir_icon);
+        if why2 != "" { return why2; }
+        let why3 = linux_copy(src_icon, crate::join(hicolor, b.identifier.clone() + ".png"));
+        if why3 != "" { return why3; }
+    }
+
+    let desktop_path = crate::join(appdir.clone(), b.identifier.clone() + ".desktop");
+    let apps_dir = crate::join(appdir.clone(), "usr/share/applications");
+    if std::fs::create_dir_all(apps_dir.clone()).is_err() { return "cannot create applications folder"; }
+    let dtext = desktop_entry(b.clone(), name, version, main.clone());
+    if std::fs::write(desktop_path, dtext.clone()).is_err() ||
+       std::fs::write(crate::join(apps_dir, b.identifier.clone() + ".desktop"), dtext).is_err() {
+        return "cannot write .desktop file";
+    }
+
+    let apprun = crate::join(appdir.clone(), "AppRun");
+    if std::fs::write(apprun.clone(), app_run_script(b.identifier.clone(), main)).is_err() {
+        return "cannot write AppRun";
+    }
+    let why_run = tool("/bin/chmod", list("0755", apprun), "");
+    if why_run != "" { return why_run; }
+
+    let real = std::fs::canonicalize(appdir.clone());
+    let bad_link = check_links(real.clone(), real);
+    if bad_link != "" { return bad_link; }
+
+    let mut modes = list("-R", "u+rwX,go+rX,go-w");
+    modes.push(appdir.clone());
+    let refused = tool("/bin/chmod", modes, "");
+    if refused != "" { return refused; }
+
+    let runtime = appimage_runtime(sdk, work.clone());
+    if runtime.starts_with("!") { return runtime.slice(1, runtime.len()); }
+
+    let squash = crate::join(work, "app.squashfs");
+    let mut sq_args: Vec<String> = Vec::new();
+    sq_args.push(appdir);
+    sq_args.push(squash.clone());
+    sq_args.push("-root-owned");
+    sq_args.push("-noappend");
+    sq_args.push("-quiet");
+    let sq_err = tool("mksquashfs", sq_args, "");
+    if sq_err != "" { return "cannot pack AppImage: " + sq_err; }
+
+    let mut cat_args: Vec<String> = Vec::new();
+    cat_args.push("-c");
+    cat_args.push("cat \"$1\" \"$2\" > \"$3\"");
+    cat_args.push("_");
+    cat_args.push(runtime);
+    cat_args.push(squash);
+    cat_args.push(app.clone());
+    let cat_err = tool("/bin/sh", cat_args, "");
+    if cat_err != "" { return "cannot assemble AppImage: " + cat_err; }
+    tool("/bin/chmod", list("0755", app), "")
+}
+
 // Puts the finished program and its files together in `work`. "" or the cause.
-pub fn assemble(b: Bundle, root: String, name: String, version: String, program: String, work: String, app: String) -> String {
+pub fn assemble(b: Bundle, root: String, sdk: String, name: String, version: String, program: String, work: String, app: String) -> String {
+    #[cfg(target_os = "linux")] { return assemble_linux(b, root, sdk, name, version, program, work, app); }
     let contents = crate::join(app.clone(), "Contents");
     let programs = crate::join(contents.clone(), "MacOS");
     let resources = crate::join(contents.clone(), "Resources");
@@ -411,10 +685,20 @@ pub fn assemble(b: Bundle, root: String, name: String, version: String, program:
 
 // Moves the finished app into place. An older one goes back if that fails.
 pub fn install(app: String, out: String, work: String) -> String {
+    #[cfg(target_os = "linux")]
+    let old = crate::join(work, "old.AppImage");
+    #[cfg(not(target_os = "linux"))]
     let old = crate::join(work, "old.app");
     let replace = crate::kind(out.clone()) > 0 || std::fs::is_symlink(out.clone());
     if replace {
-        if crate::kind(out.clone()) != 2 || !std::fs::exists(crate::join(out.clone(), "Contents/Info.plist")) { return "will not replace " + out + ": it is not an app"; }
+        #[cfg(target_os = "linux")]
+        if crate::kind(out.clone()) != 1 || unsafe { bezel_program_kind(out.clone()) } < 1 {
+            return "will not replace " + out + ": it is not an AppImage";
+        }
+        #[cfg(not(target_os = "linux"))]
+        if crate::kind(out.clone()) != 2 || !std::fs::exists(crate::join(out.clone(), "Contents/Info.plist")) {
+            return "will not replace " + out + ": it is not an app";
+        }
         let why = tool("/bin/mv", list(out.clone(), old.clone()), "");
         if why != "" { return why; }
     }

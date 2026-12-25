@@ -157,11 +157,11 @@ fn compile_app(home: String, tmp: String, root: String, app: crate::App, config:
 
 // A bundle is put together beside the staged sources and moved into place when
 // it is whole, so a failed build leaves the last good app alone.
-fn build_bundle(root: String, app: crate::App, tmp: String, out: String, b: crate::bundle::Bundle, program: String) -> i32 {
+fn build_bundle(root: String, sdk: String, app: crate::App, tmp: String, out: String, b: crate::bundle::Bundle, program: String) -> i32 {
     let work = crate::join(tmp, "bundle");
     let made = crate::join(work.clone(), std::path::file_name(out.clone()));
     if std::fs::create_dir_all(work.clone()).is_err() { return crate::fail("cannot create private staging directory"); }
-    let why = crate::bundle::assemble(b, root, app.name, app.version, program, work.clone(), made.clone());
+    let why = crate::bundle::assemble(b, root, sdk, app.name, app.version, program, work.clone(), made.clone());
     if why != "" { return crate::fail(why); }
     let wrong = crate::bundle::install(made, out, work);
     if wrong != "" { return crate::fail(wrong); }
@@ -170,15 +170,18 @@ fn build_bundle(root: String, app: crate::App, tmp: String, out: String, b: crat
 
 pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String) -> i32 {
     let mut b = crate::bundle::read(source);
-    if b.wanted && std::env::os() != "macos" && !plain { eprintln!("bezel: [bundle] makes an app on macOS only; building the program"); }
-    if plain || std::env::os() != "macos" { b.wanted = false; }
+    let os = std::env::os();
+    let can_bundle = os == "macos" || os == "linux";
+    if b.wanted && !can_bundle && !plain { eprintln!("bezel: [bundle] is supported on macOS and Linux; building the program"); }
+    if plain || !can_bundle { b.wanted = false; }
+    let suffix = if os == "linux" { ".AppImage" } else { ".app" };
     let mut out = target;
-    if out == "" { out = if b.wanted { app.name.clone() + ".app" } else { "bezel-app" }; }
+    if out == "" { out = if b.wanted { app.name.clone() + suffix.clone() } else { "bezel-app" }; }
     b.agent = !app.dock;
     if b.wanted {
         let why = crate::bundle::problem(b.clone(), root.clone(), app.name.clone(), app.version.clone(), app.media);
         if why != "" { return crate::fail(why); }
-        if !out.ends_with(".app") { return crate::fail("[bundle] makes an app: -o must end in .app, or use --no-bundle"); }
+        if !out.ends_with(suffix.clone()) { return crate::fail("[bundle] makes an app: -o must end in " + suffix + ", or use --no-bundle"); }
         let parent = std::path::parent(out.clone());
         let folder = std::fs::canonicalize(if parent == "" { "." } else { parent });
         if folder == "" { return crate::fail("no such folder: " + std::path::parent(out)); }
@@ -197,8 +200,9 @@ pub fn app(root: String, app: crate::App, config: String, manifest: String, targ
     let mut code = 0;
     if b.wanted {
         let program = crate::join(tmp.clone(), "program");
-        code = compile_app(sdk, tmp.clone(), root.clone(), app.clone(), config, manifest, program.clone(), release, b.minimum.clone());
-        if code == 0 { code = build_bundle(root, app, tmp.clone(), out.clone(), b, program); }
+        let min = if os == "macos" { b.minimum.clone() } else { "" };
+        code = compile_app(sdk.clone(), tmp.clone(), root.clone(), app.clone(), config, manifest, program.clone(), release, min);
+        if code == 0 { code = build_bundle(root, sdk, app, tmp.clone(), out.clone(), b, program); }
     } else { code = compile_app(sdk, tmp.clone(), root, app, config, manifest, out.clone(), release, ""); }
     std::fs::remove_dir_all(tmp);
     if code == 0 { println!("Built {}", out); }

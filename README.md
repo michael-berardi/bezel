@@ -32,7 +32,7 @@ cd bezel
 make install PREFIX="$HOME/.local"
 ```
 
-The code for Linux and Windows is written but has not been built or tested on those systems yet. [Other ways to install](docs/guide.md#quick-start)
+Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline) is built, tested and bundles AppImages; Windows is in progress. [Other ways to install](docs/guide.md#quick-start)
 
 ## First app
 

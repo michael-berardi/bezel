@@ -1115,6 +1115,7 @@ static void bz_on_scheme(WebKitURISchemeRequest *request, gpointer data)
             webkit_uri_scheme_response_new(stream, (gint64)len);
         SoupMessageHeaders *headers =
             soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+        soup_message_headers_append(headers, "Content-Type", mime);
         soup_message_headers_append(headers, "Cache-Control", "no-store");
         soup_message_headers_append(headers, "X-Content-Type-Options",
                                     "nosniff");
@@ -1189,6 +1190,7 @@ static void bz_on_scheme(WebKitURISchemeRequest *request, gpointer data)
         webkit_uri_scheme_response_new(stream, (gint64)len);
     SoupMessageHeaders *headers =
         soup_message_headers_new(SOUP_MESSAGE_HEADERS_RESPONSE);
+    soup_message_headers_append(headers, "Content-Type", asset->mime);
     soup_message_headers_append(headers, "Cache-Control", "no-store");
     soup_message_headers_append(headers, "X-Content-Type-Options", "nosniff");
     soup_message_headers_append(headers, "Accept-Ranges", "bytes");
@@ -1331,46 +1333,16 @@ static void bz_eval_result(int ok, const char *text)
     bz_run_screenshot();
 }
 
-static char *bz_syntax_error(char *source)
+static void bz_launch_eval(int expr)
 {
-    JSCContext *context = jsc_context_new();
-    JSCException *exception = NULL;
-    char *message = NULL;
-    JSCCheckSyntaxResult result = jsc_context_check_syntax(
-        context, source, -1, JSC_CHECK_SYNTAX_MODE_SCRIPT, "bezel:eval", 0,
-        &exception);
-    if (result != JSC_CHECK_SYNTAX_RESULT_SUCCESS)
-        message = g_strdup(exception ? jsc_exception_get_message(exception)
-                                     : "SyntaxError");
-    g_clear_object(&exception);
-    g_object_unref(context);
-    free(source);
-    return message;
-}
-
-static void bz_run_eval(void)
-{
-    char token[40], *js, *error;
-    int expr = 1;
     BzPane *main_pane = bz_find_pane_by_label("main");
     if (!main_pane || !main_pane->view) {
         bz_eval_result(0, "main window unavailable");
         return;
     }
-
-    error = bz_syntax_error(bezel__eval_probe_js(bz.eval_js, 1));
-    if (error) {
-        g_free(error);
-        expr = 0;
-        error = bz_syntax_error(bezel__eval_probe_js(bz.eval_js, 0));
-        if (error) {
-            bz_eval_result(0, error);
-            g_free(error);
-            return;
-        }
-    }
+    char token[40];
     bz_random_hex(token, 16);
-    js = bezel__eval_run_js(bz.eval_js, expr, token);
+    char *js = bezel__eval_run_js(bz.eval_js, expr, token);
     if (!js) {
         bz_eval_result(0, "out of memory");
         return;
@@ -1378,6 +1350,74 @@ static void bz_run_eval(void)
     bezel__g.eval_sink = bz_eval_result;
     bz_eval_on_pane(main_pane, js);
     free(js);
+}
+
+/* Probe syntax inside the WebProcess instead of creating a UI-process JSC VM,
+ * which interferes with WebKit2GTK WebProcess spawning. */
+static void bz_probe_done(GObject *src, GAsyncResult *res, gpointer data)
+{
+    int expr = GPOINTER_TO_INT(data);
+    GError *err = NULL;
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    JSCValue *val = webkit_web_view_evaluate_javascript_finish(
+        WEBKIT_WEB_VIEW(src), res, &err);
+    g_clear_object(&val);
+#else
+    WebKitJavascriptResult *jr =
+        webkit_web_view_run_javascript_finish(WEBKIT_WEB_VIEW(src), res, &err);
+    if (jr) webkit_javascript_result_unref(jr);
+#endif
+    if (bz.stopping) {
+        g_clear_error(&err);
+        return;
+    }
+    if (!err) {
+        bz_launch_eval(expr);
+        return;
+    }
+    if (expr == 1) {
+        g_clear_error(&err);
+        char *probe = bezel__eval_probe_js(bz.eval_js, 0);
+        if (!probe) {
+            bz_eval_result(0, "out of memory");
+            return;
+        }
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+        webkit_web_view_evaluate_javascript(WEBKIT_WEB_VIEW(src), probe, -1,
+                                            NULL, NULL, NULL, bz_probe_done,
+                                            GINT_TO_POINTER(0));
+#else
+        webkit_web_view_run_javascript(WEBKIT_WEB_VIEW(src), probe, NULL,
+                                       bz_probe_done, GINT_TO_POINTER(0));
+#endif
+        free(probe);
+        return;
+    }
+    bz_eval_result(0, err->message ? err->message : "SyntaxError");
+    g_clear_error(&err);
+}
+
+static void bz_run_eval(void)
+{
+    BzPane *main_pane = bz_find_pane_by_label("main");
+    if (!main_pane || !main_pane->view) {
+        bz_eval_result(0, "main window unavailable");
+        return;
+    }
+    char *probe = bezel__eval_probe_js(bz.eval_js, 1);
+    if (!probe) {
+        bz_eval_result(0, "out of memory");
+        return;
+    }
+#if WEBKIT_CHECK_VERSION(2, 40, 0)
+    webkit_web_view_evaluate_javascript(main_pane->view, probe, -1, NULL, NULL,
+                                        NULL, bz_probe_done,
+                                        GINT_TO_POINTER(1));
+#else
+    webkit_web_view_run_javascript(main_pane->view, probe, NULL, bz_probe_done,
+                                   GINT_TO_POINTER(1));
+#endif
+    free(probe);
 }
 
 static void bz_first_load_settled(gboolean failed)
@@ -2160,8 +2200,17 @@ static char *bz_open_pane(const char *label, const char *opts, gboolean is_main,
     p->view = bz_create_webview(p);
 
     if (bezel__g.headless) {
-        p->window = gtk_offscreen_window_new();
+        p->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
+        GtkWindow *win = GTK_WINDOW(p->window);
+        gtk_window_set_decorated(win, FALSE);
+        gtk_window_set_skip_taskbar_hint(win, TRUE);
+        gtk_window_set_skip_pager_hint(win, TRUE);
+        gtk_window_set_accept_focus(win, FALSE);
+        gtk_window_set_focus_on_map(win, FALSE);
+        gtk_window_set_resizable(win, FALSE);
+        gtk_widget_set_opacity(p->window, 0.0);
         gtk_widget_set_size_request(GTK_WIDGET(p->view), p->width, p->height);
+        gtk_window_set_default_size(win, p->width, p->height);
         gtk_container_add(GTK_CONTAINER(p->window), GTK_WIDGET(p->view));
     } else {
         p->window = gtk_window_new(GTK_WINDOW_TOPLEVEL);
@@ -2345,6 +2394,9 @@ static void bz_window_op_main(void *argp)
                 if (p->view)
                     gtk_widget_set_size_request(GTK_WIDGET(p->view), p->width,
                                                 p->height);
+                if (p->window && GTK_IS_WINDOW(p->window))
+                    gtk_window_resize(GTK_WINDOW(p->window), p->width,
+                                      p->height);
             } else if (p->window && GTK_IS_WINDOW(p->window)) {
                 p->maximized = want;
                 if (want) gtk_window_maximize(GTK_WINDOW(p->window));
@@ -2376,6 +2428,8 @@ static void bz_window_op_main(void *argp)
             if (bezel__g.headless) {
                 if (p->view)
                     gtk_widget_set_size_request(GTK_WIDGET(p->view), nw, nh);
+                if (p->window && GTK_IS_WINDOW(p->window))
+                    gtk_window_resize(GTK_WINDOW(p->window), nw, nh);
                 char buf[64];
                 p->last_sent_w = nw;
                 p->last_sent_h = nh;

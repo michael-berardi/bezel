@@ -49,3 +49,5 @@ RUN arch="$(uname -m)" \
 
 WORKDIR /work
 ENV CLACK=/usr/local/bin/clack
+ENV CLACK_RUNTIME=/usr/local/share/clack/runtime
+ENV NO_AT_BRIDGE=1

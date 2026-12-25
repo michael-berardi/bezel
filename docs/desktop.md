@@ -4,12 +4,15 @@ Several windows, window control, events, file drops, menus, single instance,
 restart, links and media permissions. Everything here is off until native code
 or `bezel.toml` asks for it, and the page may do none of it until granted.
 
-**Platforms.** macOS has all of it. Linux and Windows build, and have calls
-answered later, the start hook, per-window permissions, `openUrl`, the window
-label (always `main`) and errors with values. The rest returns -1 or rejects with
-"... is not supported on this platform"; a page origin or `dock_icon = false` only
-prints that and the app starts. On Linux, web workers do not load from the app's
-files.
+**Platforms.** macOS and Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline)
+have the desktop layer: multiple windows, window control, events, custom page
+origins, Range requests, large replies and raw bytes, file drops, menus and
+accelerators, system tray (via dlopen'd Ayatana/AppIndicator, warning cleanly
+when absent), dialogs, clipboard, opener, media permissions, single instance,
+restart and resource paths. On Linux, `vibrancy` is tracked in state as a no-op
+and `transparent` needs a compositor. Windows currently has calls answered later,
+the start hook, per-window permissions, `openUrl`, the window label and errors
+with values.
 
 ## Native code
 
@@ -133,9 +136,10 @@ identifier = "com.example.app"   # the one the app had
 C: `bezel_set_page_origin` before `bezel_run`. The form is `scheme://host`, in
 lower case, and not a scheme the browser owns (`http`, `https`, `file` ...). It
 applies to the app's own files, so a page that names `bezel://app` in full needs
-the new address. Saved data belongs to the bundle: `bezel run` and a program
-outside an app keep theirs under the program's name. `tests/origin.sh` proves it
-with a made-up identifier. macOS only.
+the new address. Saved data belongs to the bundle: on macOS under `~/Library/WebKit/<identifier>`
+and on Linux AppImages under `$XDG_DATA_HOME/<identifier>` (default
+`~/.local/share/<identifier>`). `tests/origin.sh` proves it on macOS and
+`tests/linux/run.sh` proves it on Linux.
 
 ## Events
 

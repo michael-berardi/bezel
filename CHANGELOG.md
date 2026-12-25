@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline)
+
+- Full desktop platform layer in `platform/linux/bezel_linux.c`: multiple labelled windows with per-window capabilities, window options and control (`setSize`, `setMinSize`, `setPosition`, `center`, `show`/`hide`/`focus`, `minimize`/`maximize`/`fullscreen`, `setAlwaysOnTop`, `setTheme`, `setCloseGuard`, `close`/`destroy`, `startDragging`), window events, file drops with paths and coordinates, custom menus and accelerators, dialogs (`directory`, `multiple`, `defaultPath`), clipboard, opener, media permissions, single instance (Unix socket + `flock` + `SO_PEERCRED`), restart, resource paths, crash recovery and headless/mirror automation.
+- Custom page origins (such as `tauri://localhost`) with persistent `localStorage` and `IndexedDB` under `$XDG_DATA_HOME/<identifier>`, Range requests (`206 Partial Content`), CSP on every asset, and one-shot self-fetch for large JSON replies and raw bytes (`ArrayBuffer`).
+- System tray via `dlopen` of `libayatana-appindicator3.so.1` / `libappindicator3.so.1`, logging a named warning and continuing cleanly when neither library is installed.
+- Linux AppImage bundling (`bezel build` with `[bundle]`): own small `AppRun`, `.desktop`, icon, ELF helpers, resources, built without FUSE via `mksquashfs` and the SHA-256-pinned type-2 runtime (`20251108`, MIT), dynamically linking system `libwebkit2gtk-4.1` (verified on clean Ubuntu 22.04 and 24.04 containers).
+- Automated Linux Docker test suite under `tests/linux/` (`Dockerfile`, `desktop_linux.c`, `run.sh`).
+
 ## 0.6.1 - 2026-12-25
 
 - **A Mac app that tidies up before it quits no longer stops a logout, restart or shutdown.** An app that refused `quit-requested` and called `bezel_quit` a moment later told macOS to call the logout off. macOS now waits for it, up to 20 seconds. The event says with `session` whether the whole session ends.

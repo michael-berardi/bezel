@@ -1,7 +1,7 @@
-# Mac app bundles
+# App bundles
 
 `bezel build` makes one program. Add `[bundle]` to `bezel.toml` and it makes a
-complete, signed `.app` instead (macOS only). An app without `[bundle]` builds
+complete, signed `.app` on macOS or a type-2 `.AppImage` on Linux. An app without `[bundle]` builds
 as before.
 
 ```toml
@@ -85,3 +85,27 @@ are used. On an Apple silicon Mac, an app with 20 MB in 408 files used about
 2 MB more memory than one with a single small page. It built in about 3.5
 seconds. Every file is sent with its type and with the policy from
 `[security] csp`.
+
+## Linux AppImages
+
+On Linux (x86_64 and aarch64), `[bundle]` builds a type-2 `.AppImage` without FUSE
+using `mksquashfs` (`squashfs-tools`) and the pinned `AppImage/type2-runtime`
+release `20251108` (MIT), verified by SHA-256:
+
+```sh
+bezel build --release myapp                       # MyApp.AppImage
+bezel build --release -o out/MyApp.AppImage myapp
+bezel build --no-bundle -o myapp_bin myapp        # only the ELF program
+```
+
+- `icon` must be a `.png` file on Linux. macOS-only fields (`minimum_macos`,
+  `info_plist`, `entitlements`, `[bundle.entitlements]`) are ignored on Linux.
+- The AppImage contains a small POSIX `AppRun`, `<identifier>.desktop`, icon,
+  `usr/bin/<executable>`, any ELF `helpers`, and `usr/share/resources/` for
+  `[bundle.resources]`.
+- `libgtk-3` and `libwebkit2gtk-4.1` come from the system (tested on clean
+  Ubuntu 22.04 and Ubuntu 24.04 containers).
+- At run time, `bezel_resource_path` resolves inside `$APPDIR/usr/share/resources`,
+  and `fs_roots` live in `${XDG_DATA_HOME:-$HOME/.local/share}/<identifier>`.
+- For offline builds, set `BEZEL_APPIMAGE_RUNTIME` to a local copy of the pinned
+  runtime (still verified by SHA-256).
