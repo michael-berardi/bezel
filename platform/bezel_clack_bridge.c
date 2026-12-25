@@ -552,6 +552,8 @@ ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
         if (!clack_fs_create_dir_all(folder, &error)) fprintf(stderr, "bezel: cannot create %s\n", folder.data);
         clack_str_drop(&folder);
     }
+    clack_str_drop(&error);
+    return str(path);
 #elif defined(_WIN32)
     char exe[MAX_PATH], dir[MAX_PATH], check[MAX_PATH + 32], path[MAX_PATH * 2];
     const char *base = getenv("LOCALAPPDATA");
