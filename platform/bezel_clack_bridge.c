@@ -204,6 +204,16 @@ void bezel_bridge_set_capabilities(int64_t mask, ClackString dir,
     app_dir = clack_str_clone(dir);
     roots = clack_str_clone(allowed);
     info = clack_str_clone(metadata);
+#ifdef BEZEL_APP_ID
+    if (info.len && info.data[info.len - 1] == '}') {
+        static const char id[] = ",\"identifier\":\"" BEZEL_APP_ID "\"}";
+        ClackString all = clack_str_new();
+        clack_str_push_len(&all, info.data, info.len - 1);
+        clack_str_push_len(&all, id, sizeof id - 1);
+        clack_str_drop(&info);
+        info = all;
+    }
+#endif
 }
 int64_t bezel_grants(void) { return grants; }
 ClackString bezel_roots(void) { return clack_str_clone(roots); }
@@ -531,7 +541,10 @@ ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
     clack_str_drop(&error);
     return str(path);
 #elif defined(__linux__)
-    const char *id = getenv("BEZEL_BUNDLE_ID");
+    const char *id = getenv("BEZEL_BUNDLE_ID"); /* set by AppRun: this is a bundle */
+#ifdef BEZEL_APP_ID
+    if (id) id = BEZEL_APP_ID; /* and not that of an app that started this one */
+#endif
     const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
     char path[PATH_MAX];
     if (!id || !*id || strchr(id, '/') || strstr(id, "..")) return clack_str_new();
@@ -569,6 +582,9 @@ ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
     char *dot = strrchr(stem, '.');
     if (dot) *dot = '\0';
     if (!*stem) return clack_str_new();
+#ifdef BEZEL_APP_ID
+    stem = (char *)BEZEL_APP_ID;
+#endif
     int len = snprintf(path, sizeof path, "%s\\%s", base, stem);
     if (len < 0 || (size_t)len >= sizeof path) return clack_str_new();
     if (look) return GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES ? str(path) : clack_str_new();

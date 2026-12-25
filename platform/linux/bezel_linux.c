@@ -1934,10 +1934,14 @@ static void bz_ensure_context(void)
     if (bezel__g.headless) {
         bz.web_context = webkit_web_context_new_ephemeral();
     } else {
-        /* When running inside a bundle (AppImage sets BEZEL_BUNDLE_ID), store
-         * localStorage/IndexedDB under $XDG_DATA_HOME/<id> so an app migrating
+        /* An app with an identifier in [bundle] stores
+         * localStorage/IndexedDB under $XDG_DATA_HOME/<id>, so an app migrating
          * from Tauri/wry finds its saved data at the same origin. */
+#ifdef BEZEL_APP_ID
+        const char *bid = BEZEL_APP_ID;
+#else
         const char *bid = getenv("BEZEL_BUNDLE_ID");
+#endif
         if (bid && *bid && !strchr(bid, '/')) {
             const char *data_base = g_get_user_data_dir();
             const char *cache_base = g_get_user_cache_dir();

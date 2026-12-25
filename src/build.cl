@@ -82,7 +82,7 @@ fn stage_sources(home: String, tmp: String, os: String) -> bool {
 
 // Give each translation unit a private, generated filename. App paths never
 // enter TOML or overwrite the staged SDK, even with matching basenames.
-fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: String, win_res: String, win_gui: bool) -> String {
+fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: String, win_res: String, win_gui: bool, id: String) -> String {
     if win_gui {
         let program = crate::join(tmp.clone(), "src/main.cl");
         let source = std::fs::read_to_string(program.clone()).unwrap_or("");
@@ -93,11 +93,12 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: S
     let own = app.sources.len() == 0 && app.win_sources.len() == 0 && app.clack.len() == 0;
     // Only Bezel's own code is compiled for size, never the app's.
     let small = own && release && os == "macos";
-    if own && !small && app.frameworks == "" && app.libs == "" && app.win_libs == "" && app.updates == "" && win_res == "" { return ""; }
+    if own && !small && app.frameworks == "" && app.libs == "" && app.win_libs == "" && app.updates == "" && win_res == "" && id == "" { return ""; }
     let file = crate::join(tmp.clone(), "clack.toml");
     let mut project = std::fs::read_to_string(file.clone()).unwrap_or("");
     if project == "" { return "cannot read SDK clack.toml"; }
     if small { project = project.replace("\nc_flags = [", "\nc_flags = [\"-Oz\", "); }
+    if id != "" { project = project.replace("\nc_flags = [", "\nc_flags = [" + crate::quote("-DBEZEL_APP_ID=\"" + id + "\"") + ", "); }
     if app.updates != "" { project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_UPDATE_NOTICE=1\", "); }
     if !project.contains("\nc_sources = [") || !project.contains("\nlink_libs = [") ||
        !project.contains("\nc_flags = [") || !project.contains("\nmacos_frameworks = [") {
@@ -176,11 +177,13 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: S
 fn compile_app(home: String, tmp: String, root: String, app: crate::App, config: String, manifest: String, out: String, release: bool, minimum: String, os: String, triple: String, b: crate::bundle::Bundle, win_gui: bool) -> i32 {
     if !stage_sources(home.clone(), tmp.clone(), os.clone()) { return crate::fail("missing Bezel source SDK; set BEZEL_HOME to the Bezel checkout"); }
     let mut win_res = String::new();
+    // macOS reads the bundle id from the bundle.
+    let id = if os == "macos" { "" } else { b.identifier.clone() };
     if os == "windows" {
         win_res = crate::bundle::make_win_resources(b, home.clone(), root.clone(), app.name.clone(), app.version.clone(), tmp.clone());
         if win_res.starts_with("!") { return crate::fail(win_res.slice(1, win_res.len())); }
     }
-    let error = stage_native(root, tmp.clone(), app, release, os, win_res, win_gui);
+    let error = stage_native(root, tmp.clone(), app, release, os, win_res, win_gui, id);
     if error != "" { return crate::fail(error); }
     let path = crate::join(tmp.clone(), "platform/bezel_clack_bridge.c");
     if unsafe { bezel_write_bundle(path, config, manifest) } != 0 { return crate::fail("cannot write embedded assets"); }

@@ -4493,10 +4493,14 @@ static void bz_user_data_dir(WCHAR *out, size_t cap, BOOL headless, BOOL mirror)
         n = GetTempPathW(MAX_PATH, base);
         if (!n || n >= MAX_PATH) lstrcpyW(base, L".");
     }
+#ifdef BEZEL_APP_ID
+    lstrcpynW(exe, L"" BEZEL_APP_ID, MAX_PATH);
+#else
     if (!GetModuleFileNameW(NULL, exe, MAX_PATH)) lstrcpyW(exe, L"bezel");
     exe[MAX_PATH - 1] = 0;
     PathStripPathW(exe);
     PathRemoveExtensionW(exe);
+#endif
     _snwprintf(out, cap, L"%ls\\%ls\\WebView2%ls", base, exe,
                headless ? L"-headless" : L"");
     out[cap - 1] = 0;

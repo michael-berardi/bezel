@@ -61,6 +61,9 @@ Bezel does not notarize and does not make an installer. Use `notarytool` and
 
 ## Info.plist
 
+On Linux and Windows the identifier is in the program, `app.info` has it, and saved
+data is in the folder of that name.
+
 Bezel writes the name, identifier, versions, executable, icon, category,
 copyright and minimum system version. These come from `bezel.toml` only; a key
 of theirs in the `info_plist` file is an error. All other keys in that file are

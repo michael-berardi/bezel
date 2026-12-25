@@ -128,7 +128,7 @@ version = "1.2.3"
 origin = "tauri://localhost"
 dock_icon = false
 [security]
-capabilities = ["ping", "fs:write", "fs:list", "window:control", "window:all", "native:later", "native:where", "native:typed", "native:bytes", "native:big", "native:push", "native:app"]
+capabilities = ["ping", "app:info", "fs:write", "fs:list", "window:control", "window:all", "native:later", "native:where", "native:typed", "native:bytes", "native:big", "native:push", "native:app"]
 fs_roots = ["notes"]
 csp = "default-src 'self' 'unsafe-inline'; connect-src 'self'"
 [native]
@@ -254,9 +254,9 @@ return [location.origin, await bezel.invoke('bezel.window.list'), (await bezel.i
   await why(bezel.invoke('native.typed')), await why(bezel.invoke('native.bytes', 1)),
   [...new Uint8Array(await bezel.invoke('native.bytes'))], (await bezel.invoke('native.big')).length,
   [...new Uint8Array(await data)], await bezel.invoke('native.app'),
-  await bezel.invoke('fs.write', {path:'notes/a.txt', content:'ok'}), await bezel.invoke('fs.list', {path:'notes'})]"
+  await bezel.invoke('fs.write', {path:'notes/a.txt', content:'ok'}), await bezel.invoke('fs.list', {path:'notes'}), (await bezel.invoke('app.info')).identifier]"
 got=$(cd / && HOME="$tmp/bundle_home" "${runner[@]}" --headless --auto-exit-ms 25000 --screenshot "$tmp/bundle_shot.png" --eval "$eval_js" 2>"$tmp/bundle.err") || { cat "$tmp/bundle.err" >&2; fail "AppImage run failed"; }
-want='["tauri://localhost",["main","status"],"greeted","from a Clack thread",true,{"code":"expired"},{"code":"later"},[97,10,98],917504,[120,121,122],[0,-1,0,0,0,0],true,["a.txt"]]'
+want='["tauri://localhost",["main","status"],"greeted","from a Clack thread",true,{"code":"expired"},{"code":"later"},[97,10,98],917504,[120,121,122],[0,-1,0,0,0,0],true,["a.txt"],"com.example.linux-bundle"]'
 [[ $got == "$want" ]] || fail "AppImage eval gave <$got>"
 grep -qx 'clack stopped' "$tmp/bundle.err" || fail "bezel_clack_stop did not run"
 [[ $(cat "$tmp/bundle_home/.local/share/com.example.linux-bundle/notes/a.txt") == ok ]] || fail "XDG fs_roots"
