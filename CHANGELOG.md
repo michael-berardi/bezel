@@ -7,9 +7,6 @@
 - **`bezel build` makes the download:** an AppImage on Linux, and a setup program for Windows that installs for one user, without administrator rights. The Windows program can be built on a Mac or Linux with MinGW-w64 and NSIS. [App bundles](docs/bundle.md)
 - `[native]` has `windows_c_sources` and `windows_link_libs`, `[bundle]` has `windows_icon`, `windows_helpers` and `publisher`.
 
-### Fixed
-- An app on Linux that quits while its threads still work no longer can end with a crash.
-
 ### Good to know
 - Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing.
 - Setup programs are not signed yet; sign them with your own certificate.
