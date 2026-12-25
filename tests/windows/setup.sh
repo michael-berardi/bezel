@@ -57,6 +57,35 @@ refused "a file that can be written but not moved" \
     "$W64" /work/test_win_native.exe --hold "$WAPP\\resources\\data.txt" 90 shared
 quit test_win_native.exe
 
+# An update that was cut off, by a power failure or so: the old version is whole again, even if the next update is refused.
+tree "$APP" > /tmp/whole
+mkdir -p "$APP/.update/old/resources" "$APP/.update/new"
+mv "$APP/App.exe" "$APP/Uninstall.list" "$APP/.update/old/"
+mv "$APP/resources/data.txt" "$APP/.update/old/resources/"
+echo half > "$APP/resources/data.txt"
+touch "$APP/.update/busy"
+"$W64" "$APP/helper.exe" wait >/dev/null 2>&1 &
+sleep 3
+check "after one that was cut off: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
+tree "$APP" > /tmp/after
+check "after one that was cut off: the old version is whole" cmp /tmp/whole /tmp/after
+# What an update that ended well could not delete is not the version before.
+mkdir -p "$APP/.update/old"
+echo ancient > "$APP/.update/old/App.exe"
+check "with leftovers: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
+tree "$APP" > /tmp/after
+check "with leftovers: no file is different" cmp /tmp/whole /tmp/after
+# Two setup programs at once.
+code $S/app2.exe /S > /tmp/first &
+FIRST=$!
+sleep 4
+check "a second setup program stops with 4" [ "$(code $S/app2.exe /S)" = 4 ]
+wait $FIRST
+check "and leaves the first alone" [ "$(cat /tmp/first)" = 3 ]
+tree "$APP" > /tmp/after
+check "and no file is different" cmp /tmp/whole /tmp/after
+quit helper.exe
+
 # A list that was tampered with does not reach other files.
 [ -f "$APP/Uninstall.list" ] &&
     printf '..\\outside.txt\nresources\\..\\..\\outside.txt\n' | iconv -t UTF-16LE >> "$APP/Uninstall.list"

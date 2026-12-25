@@ -429,7 +429,7 @@ fn app_run_script(id: String, name: String, main: String) -> String {
     let script = r#"#!/bin/sh
 HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
 # Started unpacked, out of another AppImage: that one's name is not ours.
-[ "$APPDIR" = "$HERE" ] || unset APPIMAGE
+{ [ -n "$APPDIR" ] && [ "$(CDPATH= cd -- "$APPDIR" 2>/dev/null && pwd -P)" = "$(CDPATH= cd -- "$HERE" && pwd -P)" ]; } || unset APPIMAGE
 # An update is started by the version before, whose folder goes away with it: nothing may point there.
 set -f
 for var in $(env | sed -n 's|^\([A-Za-z_][A-Za-z_0-9]*\)=.*/\.mount_.*|\1|p'); do
@@ -451,7 +451,8 @@ export PATH="$HERE/usr/bin:${PATH:-/usr/bin:/bin}"
 [ ! -d "$HERE/usr/lib" ] || export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 main="$HERE/usr/bin/"@MAIN@ name=@NAME@
 if ! PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.1\.so\.0'; then
-  missing="$(ldd "$main" 2>&1 | grep 'not found')"
+  missing=
+  if command -v ldd >/dev/null 2>&1; then missing="$(ldd "$main" 2>&1 | grep 'not found')"; fi
   if [ -n "$missing" ]; then
     text="$name needs WebKitGTK 4.1 and GTK 3, which this computer does not have.
 
@@ -460,8 +461,8 @@ Fedora: sudo dnf install webkit2gtk4.1
 Arch: sudo pacman -S webkit2gtk-4.1
 openSUSE: sudo zypper install libwebkit2gtk-4_1-0"
     back=
-    # An update that keeps the version before as NAME.previous gets it back.
-    if [ -n "$APPIMAGE" ] && [ -f "$APPIMAGE.previous" ] && mv -f "$APPIMAGE.previous" "$APPIMAGE"; then
+    # An update that keeps the version before as NAME.previous gets it back: only a new file, put there minutes ago.
+    if [ -n "$APPIMAGE" ] && [ -f "$APPIMAGE.previous" ] && [ -n "$(find "$APPIMAGE" -prune -cmin -10 2>/dev/null)" ] && mv -f "$APPIMAGE.previous" "$APPIMAGE"; then
       back=1 text="$text
 
 The version you had before is back. After that, update again."
@@ -761,7 +762,7 @@ fn win_icon_src(b: Bundle, root: String) -> String {
 }
 
 pub fn problem_windows(b: Bundle, root: String, name: String, version: String) -> String {
-    if name.contains("/") || name.contains("\\") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.contains("\"") || name.contains("<") || name.contains(">") || name.contains("|") || name.contains("?") || name.contains("*") || name.ends_with(".") || name.ends_with(" ") || name.len() > 200 { return "[app] name cannot name a Windows installer"; }
+    if name.contains("/") || name.contains("\\") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.contains("\"") || name.contains("<") || name.contains(">") || name.contains("|") || name.contains("?") || name.contains("*") || name.contains("`") || b.executable.contains("`") || name.ends_with(".") || name.ends_with(" ") || name.len() > 200 { return "[app] name cannot name a Windows installer"; }
     if version == "" { return "[app] version is empty"; }
     let rel = if b.windows_icon != "" { b.windows_icon.clone() } else if b.icon != "" && !b.icon.ends_with(".icns") { b.icon.clone() } else { "" };
     if rel != "" && inside(root.clone(), rel.clone()) == "" { return "missing or unsafe file: " + rel; }

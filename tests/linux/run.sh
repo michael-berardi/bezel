@@ -299,6 +299,20 @@ told=$(env PATH="$tmp/without:$PATH" DISPLAY=:0 APPDIR="$tmp/AppDir" APPIMAGE="$
 [[ $told == 'before --x a b none' && ! -e "$tmp/old.AppImage.previous" ]] || fail "AppRun gave <$told>"
 grep -q 'apt install libwebkit2gtk-4.1-0' "$tmp/log" && grep -q 'version you had before is back' "$tmp/told" || fail "AppRun does not say what is missing"
 if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
+# A file left over from an update long ago stays, and so does the version in use; "find" plays the clock.
+printf '#!/bin/sh\n' >"$tmp/without/find"; chmod +x "$tmp/without/find"
+echo old >"$tmp/old.AppImage.previous"; echo new >"$tmp/old.AppImage"
+if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPDIR="$tmp/AppDir" APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
+[[ $(cat "$tmp/old.AppImage") == new && $(cat "$tmp/old.AppImage.previous") == old ]] || fail "AppRun put an old version over the one in use"
+# Without ldd nobody knows what is missing: the app is started.
+mkdir "$tmp/noldd"
+for t in sh dirname env sed grep find mv; do ln -s "$(command -v $t)" "$tmp/noldd/$t"; done
+printf '#!/bin/sh\n' >"$tmp/noldd/ldconfig"; chmod +x "$tmp/noldd/ldconfig"
+cp -a "$tmp/AppDir" "$tmp/AppDir2"
+printf '#!/bin/sh\necho "$APPIMAGE"\n' >"$tmp/AppDir2/usr/bin/linux-bundle"
+sed -i 's|:/usr/sbin:/sbin||; s|:-/usr/bin:/bin||' "$tmp/AppDir2/AppRun"
+told=$(PATH="$tmp/noldd" APPDIR="$tmp//AppDir2/" APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir2/AppRun")
+[[ $told == "$tmp/old.AppImage" ]] || fail "AppRun without ldd, or with another spelling of its folder: <$told>"
 echo "PASS AppRun says what is missing, and an update gives the version before back"
 
 # An update is started by the version before: what points into its folder is gone, everything else stays.

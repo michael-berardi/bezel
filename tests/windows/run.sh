@@ -69,6 +69,20 @@ for v in 1 2; do
             "$(printf '%s\t%s\n' "$IN/data.txt" data.txt "$IN/dir" "sub/dir$v")" >/dev/null
     done
 done
+# What Windows cannot have, or what the setup program would lack, stops the build.
+refuse() { # <what it says> <file>
+    mkdir -p "$WORK/nsis-bad"
+    if sh "$SDK/platform/windows/bundle.sh" nsis "$SDK" "$WORK/nsis-bad" "$WORK/bad.exe" "$WORK/setup_app1.exe" Rev 1.0.0 \
+        com.example.rev App "" "" "" "$(printf '%s\t%s' "$WORK/bad" sub)" >"$WORK/bad.log" 2>&1; then echo "FAIL: built with $2"; exit 1; fi
+    grep -qF "$1" "$WORK/bad.log" || { echo "FAIL: $2:"; cat "$WORK/bad.log"; exit 1; }
+    rm -rf "$WORK/bad" "$WORK/nsis-bad"; mkdir "$WORK/bad"
+}
+mkdir "$WORK/bad"
+ln -s nowhere "$WORK/bad/link"; refuse "a link to nothing" "a link to nothing"
+for odd in 'a*.txt' 'what?' 'a:b' 'end.' 'end '; do
+    echo x > "$WORK/bad/$odd"; refuse "Windows cannot have a file of this name" "$odd"
+done
+echo "PASS files that Windows cannot have stop the build"
 cp "$ROOT/tests/windows/setup.sh" "$WORK/setup.sh"
 echo "PASS setup programs of two versions built"
 

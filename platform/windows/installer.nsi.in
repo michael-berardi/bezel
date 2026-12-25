@@ -13,12 +13,14 @@ AllowSkipFiles off
 !define NEW "$INSTDIR\.update\new"
 !define OLD "$INSTDIR\.update\old"
 !define LIST "Uninstall.list"
+!define BUSY "$INSTDIR\.update\busy" ; there while the app is neither the old version nor the new one
 Var List
 Var Path
 Var Failed
 Var Lost
 Var Tries
 Var Launch
+Var Mine
 Page directory
 Page instfiles
 UninstPage uninstConfirm
@@ -142,6 +144,13 @@ Function PutBack
     ${EndIf}
   ${EndIf}
 FunctionEnd
+; An update that was cut off, by a power failure or so, has left what it had set aside: that goes back first.
+Function Restore
+  ${If} ${FileExists} "${OLD}\$Path"
+    Delete "${FULL}"
+    Call PutBack
+  ${EndIf}
+FunctionEnd
 ; An app that came with an installer of another kind may run this one with /S and quit only when it is done, as those of Tauri
 ; do: their setup ends the app. So does this, once, and starts the new version.
 Function EndOther
@@ -186,6 +195,9 @@ Function Launch
   ${EndIf}
 FunctionEnd
 Function .onInstFailed
+  ${If} $Mine != 1 ; it is another setup's
+    Return
+  ${EndIf}
   SetOutPath "$INSTDIR"
   RMDir /r "${NEW}"
   RMDir "$INSTDIR\.update"
@@ -197,6 +209,29 @@ Section "Install"
   File "/oname=$PLUGINSDIR\new" "files.list"
   SetOutPath "$INSTDIR"
   GetFullPathName $INSTDIR "$INSTDIR"
+  StrCpy $R4 "Local\BezelSetup_@ID@"
+  System::Call 'kernel32::CreateMutexW(p 0, i 0, w R4) p .r1 ?e'
+  Pop $1
+  ${If} $1 = 183 ; ERROR_ALREADY_EXISTS
+    SetErrorLevel 4
+    MessageBox MB_OK|MB_ICONEXCLAMATION "@NAME@ is being installed already." /SD IDOK
+    Quit
+  ${EndIf}
+  StrCpy $Mine 1
+  StrCpy $Lost ""
+  ${If} ${FileExists} "${BUSY}"
+    CopyFiles /SILENT "${OLD}\${LIST}" "$PLUGINSDIR\cut"
+    ${IfNot} ${FileExists} "$PLUGINSDIR\cut"
+      CopyFiles /SILENT "$INSTDIR\${LIST}" "$PLUGINSDIR\cut"
+    ${EndIf}
+    ${Each} cut Restore
+    ${Each} new Restore
+    ${If} $Lost != ""
+      SetErrorLevel 3
+      Abort "$Lost cannot be put back after an update that was cut off. Quit @NAME@ and start this again."
+    ${EndIf}
+    Delete "${BUSY}"
+  ${EndIf}
   ; Unpack beside the old version, so that a full disk changes nothing.
   RMDir /r "$INSTDIR\.update"
   SetOutPath "${NEW}"
@@ -219,12 +254,13 @@ Section "Install"
   Call EndOther
   ; Self-update: wait up to 10 s for a running copy to exit.
   StrCpy $Tries 0
-  StrCpy $Lost ""
   ${Do}
     StrCpy $Failed ""
     ${Each} old Check
     ${Each} new Check
     ${If} $Failed == ""
+      FileOpen $1 "${BUSY}" w
+      FileClose $1
       ${Each} old SetAside
       ${Each} new SetAside
       ${Each} old Prune
@@ -240,6 +276,7 @@ Section "Install"
       ${If} $Lost != ""
         ${Break}
       ${EndIf}
+      Delete "${BUSY}"
       RMDir /r "${OLD}"
     ${EndIf}
     IntOp $Tries $Tries + 1
@@ -248,6 +285,10 @@ Section "Install"
     ${EndIf}
     Sleep 250
   ${Loop}
+  ${If} $Lost != ""
+    ; What is set aside stays, for the next start of this program.
+    Abort "$Lost could not be put back after the update failed, so @NAME@ is not complete. Restart Windows and start this again."
+  ${EndIf}
   ${If} $Failed != ""
     StrCpy $2 $Failed
     ; The old version is whole. It quit for this update: start it again.
@@ -259,6 +300,7 @@ Section "Install"
     ${EndIf}
     Abort "$2 cannot be replaced, so nothing was changed. Quit @NAME@ and start this again."
   ${EndIf}
+  Delete "${BUSY}"
   RMDir /r "$INSTDIR\.update"
   ; An installer of another kind keeps its entry under the app's name: one entry is enough for one folder.
   ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@" "InstallLocation"

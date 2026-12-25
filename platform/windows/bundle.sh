@@ -123,11 +123,18 @@ UninstallIcon "installer.ico"'
 
     # What is installed, for the uninstaller and, with its own two files, for the next update.
     python3 - "$WORK" << 'PY'
-import os, sys
+import os, re, sys
 stage, paths = os.path.join(sys.argv[1], "stage"), []
+def stop(path, why): sys.exit(f"{path}: {why}")
 for at, inner, names in os.walk(stage, followlinks=True):
     rel = os.path.relpath(at, stage)
-    paths += [os.path.normpath(os.path.join(rel, n)) for n in names]
+    for n in inner + names:
+        path = os.path.normpath(os.path.join(rel, n))
+        # Windows refuses these names, and its Delete takes * and ? for a pattern.
+        if re.search(r'[\x00-\x1f<>:"|?*\\]|[. ]$', n): stop(path, "Windows cannot have a file of this name")
+        # The setup program would lack it, and then refuse to install.
+        if not os.path.exists(os.path.join(at, n)): stop(path, "a link to nothing")
+        if n in names: paths.append(path)
     if not inner and not names: paths.append(rel + "/")
 paths = [p.replace("/", "\\") for p in sorted(paths)]
 for name, more in ("uninstall.list", []), ("files.list", ["Uninstall.exe", "Uninstall.list"]):

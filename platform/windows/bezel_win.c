@@ -4520,11 +4520,13 @@ static int bz_si_hand_over(const char *payload)
 }
 
 /* An app without a console must not just vanish. */
-static int bz_si_failed(const WCHAR *why)
+static int bz_si_failed(const WCHAR *why, int argc, const char *const *argv)
 {
     WCHAR exe[MAX_PATH] = L"";
     fprintf(stderr, "bezel: %ls\n", why);
-    if (bezel__g.headless) return -1;
+    /* bezel_run, which knows whether there is a window, comes later. */
+    for (int i = 0; argv && i < argc; i++)
+        if (argv[i] && !strcmp(argv[i], "--headless")) return -1;
     GetModuleFileNameW(NULL, exe, MAX_PATH - 1);
     PathStripPathW(exe);
     PathRemoveExtensionW(exe);
@@ -5033,7 +5035,7 @@ int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
     }
     clean_id[j] = 0;
     if (!bz_si_names(clean_id, mutex_name, ARRAYSIZE(mutex_name)))
-        return bz_si_failed(L"The app cannot tell who is using it.");
+        return bz_si_failed(L"The app cannot tell who is using it.", argc, argv);
     sa.lpSecurityDescriptor = bz.si_sd;
 
     for (;;) {
@@ -5063,7 +5065,7 @@ int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
                 sent ? L"Another program uses the name of this app. The app "
                        L"cannot tell whether it is already running."
                      : L"The app is already running, but it does not answer. "
-                       L"Quit it and start it again.");
+                       L"Quit it and start it again.", argc, argv);
         }
         Sleep(100);
     }

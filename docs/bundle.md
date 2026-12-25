@@ -110,7 +110,7 @@ bezel build --no-bundle -o myapp_bin myapp        # only the ELF program
 - `libgtk-3` and `libwebkit2gtk-4.1` come from the system (tested on clean
   Ubuntu 22.04 and Ubuntu 24.04 containers).
   Where they are missing, `AppRun` says how to install them. If an updater kept the
-  version before as `<AppImage>.previous`, it is put back and started.
+  version before as `<AppImage>.previous` less than ten minutes ago, it is put back and started.
 - At run time, `bezel_resource_path` resolves inside `$APPDIR/usr/share/resources`,
   and `fs_roots` live in `${XDG_DATA_HOME:-$HOME/.local/share}/<identifier>`.
 - `--target x86_64-unknown-linux-gnu` makes one for x86-64 on arm64 Linux, with
