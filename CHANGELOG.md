@@ -12,7 +12,7 @@ Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed
 - On Windows a window that would be larger than the screen gets as small as the screen, and its title bar stays on it.
 
 ### Good to know
-- Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing.
+- Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing. After an update on Linux, the version before comes back then.
 - Setup programs are not signed yet; sign them with your own certificate.
 
 ## 0.6.2 - 2026-12-25

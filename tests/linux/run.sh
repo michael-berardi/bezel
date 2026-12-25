@@ -287,6 +287,20 @@ desktop-file-validate "$tmp/AppDir/com.example.linux-bundle.desktop"
 [[ -f "$tmp/AppDir/com.example.linux-bundle.png" && -f "$tmp/AppDir/.DirIcon" ]] || fail "missing icon"
 [[ -f "$tmp/AppDir/usr/share/resources/data/words.txt" && -x "$tmp/AppDir/usr/share/resources/run.sh" ]] || fail "missing resources"
 
+# A system without WebKitGTK: the person is told what to install, and an update gives the version before back.
+mkdir "$tmp/without"
+printf '#!/bin/sh\n' >"$tmp/without/ldconfig"
+printf '#!/bin/sh\necho "	libwebkit2gtk-4.1.so.0 => not found"\n' >"$tmp/without/ldd"
+printf '#!/bin/sh\nfor a; do printf "%%s\\n" "$a"; done >"%s"\n' "$tmp/told" >"$tmp/without/zenity"
+printf '#!/bin/sh\necho "before $* ${APPDIR-none}"\n' >"$tmp/old.AppImage.previous"
+chmod +x "$tmp/without/"* "$tmp/old.AppImage.previous"
+echo new >"$tmp/old.AppImage"
+told=$(env PATH="$tmp/without:$PATH" DISPLAY=:0 APPDIR="$tmp/AppDir" APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" --x "a b" 2>"$tmp/log") || fail "AppRun did not give the version before back"
+[[ $told == 'before --x a b none' && ! -e "$tmp/old.AppImage.previous" ]] || fail "AppRun gave <$told>"
+grep -q 'apt install libwebkit2gtk-4.1-0' "$tmp/log" && grep -q 'version you had before is back' "$tmp/told" || fail "AppRun does not say what is missing"
+if env PATH="$tmp/without:$PATH" DISPLAY= WAYLAND_DISPLAY= APPIMAGE="$tmp/old.AppImage" "$tmp/AppDir/AppRun" 2>"$tmp/log"; then fail "AppRun started without a web view"; fi
+echo "PASS AppRun says what is missing, and an update gives the version before back"
+
 # On native Linux (non-Rosetta), execute the AppImage binary itself via --appimage-extract-and-run.
 # Under Rosetta 2 x86_64 emulation, binfmt_misc rejects AI\x02 in EI_PAD, so run AppDir/AppRun directly.
 runner=("$tmp/AppDir/AppRun")

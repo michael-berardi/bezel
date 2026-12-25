@@ -424,20 +424,44 @@ fn desktop_entry(b: Bundle, name: String, version: String, main: String) -> Stri
 }
 
 #[cfg(target_os = "linux")]
-fn app_run_script(id: String, main: String) -> String {
-    let mut out: String = "#!/bin/sh\nset -e\n";
-    out.push_str("HERE=\"$(CDPATH= cd -- \"$(dirname -- \"$0\")\" && pwd)\"\n");
-    out.push_str("export APPDIR=\"$HERE\"\n");
-    out.push_str("export BEZEL_BUNDLE_ID=" + shell_quote(id) + "\n");
-    out.push_str("export BEZEL_RESOURCE_DIR=\"$HERE/usr/share/resources\"\n");
-    out.push_str("export PATH=\"$HERE/usr/bin:${PATH:-/usr/bin:/bin}\"\n");
-    out.push_str("if [ -d \"$HERE/usr/lib\" ]; then\n");
-    out.push_str("  export LD_LIBRARY_PATH=\"$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}\"\n");
-    out.push_str("fi\n");
-    out.push_str("exec \"$HERE/usr/bin/\"");
-    // Append main safely via shell_quote concatenation: "$HERE/usr/bin/"'<main>'
-    out.push_str(shell_quote(main) + " \"$@\"\n");
-    out
+fn app_run_script(id: String, name: String, main: String) -> String {
+    // `ldd` takes a while, so it is only asked where the web view is not in the system's list.
+    let script = r#"#!/bin/sh
+HERE="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)" || exit 1
+# Started unpacked, out of another AppImage: that one's name is not ours.
+[ "$APPDIR" = "$HERE" ] || unset APPIMAGE
+export APPDIR="$HERE" BEZEL_BUNDLE_ID=@ID@
+export PATH="$HERE/usr/bin:${PATH:-/usr/bin:/bin}"
+[ ! -d "$HERE/usr/lib" ] || export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+main="$HERE/usr/bin/"@MAIN@ name=@NAME@
+if ! PATH="$PATH:/usr/sbin:/sbin" ldconfig -p 2>/dev/null | grep -q 'libwebkit2gtk-4\.1\.so\.0'; then
+  missing="$(ldd "$main" 2>&1 | grep 'not found')"
+  if [ -n "$missing" ]; then
+    text="$name needs WebKitGTK 4.1 and GTK 3, which this computer does not have.
+
+Ubuntu, Debian: sudo apt install libwebkit2gtk-4.1-0
+Fedora: sudo dnf install webkit2gtk4.1
+Arch: sudo pacman -S webkit2gtk-4.1
+openSUSE: sudo zypper install libwebkit2gtk-4_1-0"
+    back=
+    # An update that keeps the version before as NAME.previous gets it back.
+    if [ -n "$APPIMAGE" ] && [ -f "$APPIMAGE.previous" ] && mv -f "$APPIMAGE.previous" "$APPIMAGE"; then
+      back=1 text="$text
+
+The version you had before is back. After that, update again."
+    fi
+    printf '%s\n\n%s\n' "$text" "$missing" >&2
+    if [ -n "$DISPLAY$WAYLAND_DISPLAY" ]; then
+      zenity --error --no-markup --title="$name" --text="$text" 2>/dev/null || [ $? = 1 ] || kdialog --title "$name" --error "$text" 2>/dev/null ||
+        xmessage -center "$text" 2>/dev/null || notify-send "$name" "$text" 2>/dev/null
+    fi
+    [ -z "$back" ] || { unset APPDIR BEZEL_BUNDLE_ID LD_LIBRARY_PATH; exec "$APPIMAGE" "$@"; }
+    exit 1
+  fi
+fi
+exec "$main" "$@"
+"#;
+    script.replace("@ID@", shell_quote(id)).replace("@MAIN@", shell_quote(main)).replace("@NAME@", shell_quote(name))
 }
 
 #[cfg(target_os = "linux")]
@@ -566,6 +590,7 @@ fn assemble_linux(b: Bundle, root: String, sdk: String, name: String, version: S
     let desktop_path = crate::join(appdir.clone(), b.identifier.clone() + ".desktop");
     let apps_dir = crate::join(appdir.clone(), "usr/share/applications");
     if std::fs::create_dir_all(apps_dir.clone()).is_err() { return "cannot create applications folder"; }
+    let title = name.clone();
     let dtext = desktop_entry(b.clone(), name, version, main.clone());
     if std::fs::write(desktop_path, dtext.clone()).is_err() ||
        std::fs::write(crate::join(apps_dir, b.identifier.clone() + ".desktop"), dtext).is_err() {
@@ -573,7 +598,7 @@ fn assemble_linux(b: Bundle, root: String, sdk: String, name: String, version: S
     }
 
     let apprun = crate::join(appdir.clone(), "AppRun");
-    if std::fs::write(apprun.clone(), app_run_script(b.identifier.clone(), main)).is_err() {
+    if std::fs::write(apprun.clone(), app_run_script(b.identifier.clone(), title, main)).is_err() {
         return "cannot write AppRun";
     }
     let why_run = tool("/bin/chmod", list("0755", apprun), "");
