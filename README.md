@@ -1,6 +1,6 @@
 # Bezel
 
-Bezel turns a web page and a little code in [Clack](https://github.com/michael-berardi/clack), a small programming language, into a small, fast Mac app.
+Bezel turns a web page and a little code in [Clack](https://github.com/michael-berardi/clack), a small programming language, into a small, fast app for Mac, Linux and Windows.
 
 [Website](https://paretocybernetics.com/projects/bezel/) · [Guide](docs/guide.md) · [Releases](https://github.com/michael-berardi/bezel/releases) · [Changelog](CHANGELOG.md)
 
@@ -24,7 +24,7 @@ Measured on one Apple silicon Mac on December 23, 2026. Bezel opens the window f
 
 ## Install
 
-You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.8.0 or newer, with `~/.local/bin` on your PATH.
+You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.9.0 or newer, with `~/.local/bin` on your PATH.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git
@@ -48,7 +48,7 @@ The first command makes a folder with a web page and a settings file. The second
 
 - **You decide what a page can do.** Bezel's commands for files, the clipboard and dialogs are off until you list them in the settings file. [Permissions](docs/guide.md#example-bezeltoml)
 - **Keeps everything inside.** Your page is stored in the program itself. Bezel opens no local web server.
-- **Makes a real Mac app.** A few lines in the settings file give you a signed `.app` with your icon and files. [Mac app bundles](docs/bundle.md)
+- **Makes a real app.** A few lines in the settings file give you a signed `.app` for the Mac, an AppImage for Linux or a setup program for Windows, with your icon and files. [App bundles](docs/bundle.md)
 - **Runs without a window.** Scripts and coding agents can open the app in the background, run a line of JavaScript and save a screenshot.
 - **Can tell your users about a new version.** Two lines in the settings file add a daily check and a line with a link to the release. [Update notice](docs/updates.md#a-notice-in-your-app)
 - **Has a safe copy for testing.** The mirror is a hidden copy of your app that blocks commands that change files or the clipboard. Try new styles or code there first. [Mirror](docs/guide.md#mirror-a-disposable-effect-denied-twin)

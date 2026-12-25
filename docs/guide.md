@@ -4,7 +4,7 @@ The details behind the [README](../README.md). New versions are covered in [Upda
 
 ## Quick Start
 
-Requires [Clack 0.8.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MSVC + WebView2 SDK on Windows).
+Requires [Clack 0.9.0+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MinGW-w64 for Windows, also on a Mac or Linux).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -13,7 +13,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.6.2-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.7.0-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 
@@ -122,7 +122,7 @@ window.bezel.on("file-changed", (payload) => console.log(payload));
 
 ## Windows, events, menus and the rest
 
-See [Desktop features](desktop.md). For a signed `.app` with an icon and resources, see [Mac app bundles](bundle.md).
+See [Desktop features](desktop.md). For a signed `.app`, an AppImage or a Windows setup program, see [App bundles](bundle.md).
 
 ## Measured Benchmarks: Bezel vs. Tauri 2 (Apple Silicon ARM64)
 
@@ -162,9 +162,10 @@ How it was measured:
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
 
-## Platform Status & Honest Scope (v0.6.2)
+## Platform Status & Honest Scope (v0.7.0)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
-- **Linux (`GTK3 + WebKit2GTK`) & Windows (`Win32 + WebView2`):** Full C11 platform backends are implemented in `platform/linux/bezel_linux.c` and `platform/windows/bezel_win.c`; native compilation and execution on Linux and Windows machines remain to be verified externally.
-- **Mirror:** Built and tested end-to-end on macOS ARM64 (`tests/run_tests.sh`). On Linux and Windows it reuses the headless path and shared code in `platform/bezel_platform.h`; neither has been compiled or run yet. On Windows a mirror keeps its WebView2 profile in a separate `-headless` folder: it never touches the app's own profile, but it is reused by the next mirror run instead of being discarded.
+- **Linux (`GTK3 + WebKit2GTK 4.1`):** Built and tested on Ubuntu 22.04, on x86-64 and arm64, with real pages under Xvfb (`tests/linux/run.sh`). It has not been tried on every desktop; a tray icon needs one that shows them.
+- **Windows (`Win32 + WebView2`):** Cross-built with MinGW-w64 and tested in Wine (`tests/windows/run.sh`) and on Windows 11, with real pages, setup, update and uninstall (`tests/windows/bezel_selftest.c`). That was Windows 11 for Arm, which translates x86-64 programs. Windows 10 has not been tried.
+- **Mirror:** Built and tested end-to-end on macOS ARM64 (`tests/run_tests.sh`). On Linux and Windows it uses the headless path and is tested there, too. On Windows a mirror keeps its WebView2 profile in a separate `-headless` folder: it never touches the app's own profile, but it is reused by the next mirror run instead of being discarded.
 - **CSP note:** The default CSP blocks remote network loads and `eval`, while permitting `'unsafe-inline'` for single-file HTML apps; apps can tighten it via `bezel_set_csp`.

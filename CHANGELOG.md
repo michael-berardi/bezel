@@ -1,13 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 - 2026-12-25
+
+Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed.
 
 ### New
 - **Linux** (x86-64 and arm64, from Ubuntu 22.04 on) and **Windows 10 and 11** (x86-64) have everything the Mac has: several windows, page origins that keep their storage, large and raw replies, file drops, menus, tray, dialogs, clipboard, links, media permissions, one instance, restart and the update notice. [What differs](docs/desktop.md)
 - **`bezel build` makes the download:** an AppImage on Linux, and a setup program for Windows that installs for one user, without administrator rights. The Windows program can be built on a Mac or Linux with MinGW-w64 and NSIS. [App bundles](docs/bundle.md)
 - On Linux and Windows too, the clipboard can be used from any thread of an app.
 - `[native]` has `windows_c_sources` and `windows_link_libs`, `[bundle]` has `windows_icon`, `windows_helpers` and `publisher`.
-
 - On Windows a window that would be larger than the screen gets as small as the screen, and its title bar stays on it.
 
 ### Good to know
