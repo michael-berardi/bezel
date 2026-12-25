@@ -8,6 +8,8 @@
 - On Linux and Windows too, the clipboard can be used from any thread of an app.
 - `[native]` has `windows_c_sources` and `windows_link_libs`, `[bundle]` has `windows_icon`, `windows_helpers` and `publisher`.
 
+- On Windows a window that would be larger than the screen gets as small as the screen, and its title bar stays on it.
+
 ### Good to know
 - Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing.
 - Setup programs are not signed yet; sign them with your own certificate.

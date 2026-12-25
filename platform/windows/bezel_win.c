@@ -2724,18 +2724,42 @@ static char *bz_state_json(BezelWin *w)
     return bezel__buf_take(&b);
 }
 
-static void bz_center_win(BezelWin *w)
+/* A new window that is larger than the screen gets as small as the screen, or as its own smallest size. */
+static void bz_fit_win(BezelWin *w)
 {
-    BezelMonList mons;
+    MONITORINFO mi;
     RECT outer;
-    int ow, oh, x, y;
-    if (!w || !w->hwnd) return;
-    bz_get_monitors(&mons);
+    int ow, oh, most_w, most_h;
+    if (!w->resizable) return;
+    memset(&mi, 0, sizeof mi);
+    mi.cbSize = sizeof mi;
+    if (!GetMonitorInfoW(MonitorFromWindow(w->hwnd, MONITOR_DEFAULTTOPRIMARY), &mi)) return;
     GetWindowRect(w->hwnd, &outer);
     ow = outer.right - outer.left;
     oh = outer.bottom - outer.top;
-    x = mons.items[0].work.left + ((mons.items[0].work.right - mons.items[0].work.left) - ow) / 2;
-    y = mons.items[0].work.top + ((mons.items[0].work.bottom - mons.items[0].work.top) - oh) / 2;
+    most_w = mi.rcWork.right - mi.rcWork.left;
+    most_h = mi.rcWork.bottom - mi.rcWork.top;
+    if (ow <= most_w && oh <= most_h) return;
+    SetWindowPos(w->hwnd, NULL, 0, 0, ow < most_w ? ow : most_w, oh < most_h ? oh : most_h,
+                 SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+static void bz_center_win(BezelWin *w)
+{
+    BezelMonList mons;
+    RECT outer, work;
+    int ow, oh, x, y;
+    if (!w || !w->hwnd) return;
+    bz_get_monitors(&mons);
+    work = mons.items[0].work;
+    GetWindowRect(w->hwnd, &outer);
+    ow = outer.right - outer.left;
+    oh = outer.bottom - outer.top;
+    x = work.left + ((work.right - work.left) - ow) / 2;
+    y = work.top + ((work.bottom - work.top) - oh) / 2;
+    /* The title bar of a window larger than the screen stays on it. */
+    if (x < work.left) x = work.left;
+    if (y < work.top) y = work.top;
     SetWindowPos(w->hwnd, NULL, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
@@ -2908,6 +2932,7 @@ static const char *bz_create_window(const char *label, const BezelWindowConfig *
 
     w->dpi = bz_dpi_for_hwnd(w->hwnd);
     if (bezel__g.headless) SetLayeredWindowAttributes(w->hwnd, 0, 0, LWA_ALPHA);
+    if (!has_pos && !bezel__g.headless) bz_fit_win(w);
     if (!has_pos && want_center) bz_center_win(w);
 
     /* Apply theme and dark title bar immediately. */

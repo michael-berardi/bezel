@@ -74,10 +74,16 @@ static DWORD WINAPI defer_worker(LPVOID arg)
     return 0;
 }
 
+static char *report; /* what the page has found */
+
 static char *on_ipc(const char *cmd, const char *payload, void *ctx)
 {
-    (void)payload;
     (void)ctx;
+    if (!strcmp(cmd, "report")) {
+        free(report);
+        report = _strdup(payload);
+        return NULL;
+    }
     if (!strcmp(cmd, "ping")) {
         char *out = (char *)bezel_alloc(64);
         if (out) snprintf(out, 64, "{\"pong\":true,\"window\":\"%s\"}",
@@ -104,7 +110,9 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx)
         bezel_emit_event_to("main", "burst", "3");
         return NULL;
     }
-    return bezel_ipc_error("unknown command");
+    char why[200];
+    snprintf(why, sizeof why, "unknown command: %s", cmd);
+    return bezel_ipc_error(why);
 }
 
 static const char EVAL_JS[] =
@@ -146,7 +154,7 @@ static const char EVAL_JS[] =
     "await bezel.clipboard.write('bezel-win-ok');\n"
     "ok('clipboard', (await bezel.clipboard.read()) === 'bezel-win-ok');\n"
     "document.getElementById('status').textContent = 'ALL PASSED (' + Object.keys(results).length + ' checks)';\n"
-    "return { ok: true, checks: results, scaleFactor: st.scaleFactor, theme: st.theme };\n";
+    "await bezel.invoke('report', { ok: true, checks: results, scaleFactor: st.scaleFactor, theme: st.theme });\n";
 
 int main(int argc, char **argv)
 {
@@ -168,7 +176,6 @@ int main(int argc, char **argv)
     bezel_set_ipc_handler(on_ipc, NULL);
     bezel_set_capabilities(BEZEL_CAP_ALL);
     bezel_set_window_options("{\"title\":\"Bezel Self-Test\",\"theme\":\"dark\"}");
-    bezel_set_mirror(NULL);
 
     cfg.title = "Bezel Self-Test";
     cfg.width = 640;
@@ -177,15 +184,14 @@ int main(int argc, char **argv)
 
     rc = bezel_run(&cfg, NULL, EVAL_JS, shot_path, 20000);
     {
-        const char *res = bezel_mirror_result();
         FILE *f = fopen(report_path, "wb");
         if (f) {
             fprintf(f, "{\"exitCode\":%d,\"screenshot\":\"main.png\",\"result\":%s}\n",
-                    rc, (res && *res) ? res : "null");
+                    rc, report ? report : "null");
             fclose(f);
         }
         printf("selftest exit=%d report=%s screenshot=%s\n",
                rc, report_path, shot_path);
     }
-    return rc;
+    return rc ? rc : !report;
 }
