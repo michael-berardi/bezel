@@ -101,6 +101,14 @@ Function Keep
     FileWriteUTF16LE $R3 "$Path$\n"
   ${EndIf}
 FunctionEnd
+; Something may have taken a new file away, such as a virus scanner.
+Function Have
+  StrCpy $1 $Path 1 -1
+  ${If} $1 != "\"
+  ${AndIfNot} ${FileExists} "${NEW}\$Path"
+    StrCpy $Failed $Path
+  ${EndIf}
+FunctionEnd
 Function SetAside
   ${If} $Failed == ""
   ${AndIf} ${FileExists} "${FULL}"
@@ -276,7 +284,20 @@ Section "Install"
     ${EndIf}
   ${EndIf}
   ; Unpack beside the old version, so that a full disk changes nothing.
-  RMDir /r "$INSTDIR\.update"
+  StrCpy $Tries 0
+  ${Do}
+    RMDir /r "$INSTDIR\.update"
+    ${IfNot} ${FileExists} "${OLD}\*.*"
+      ${Break}
+    ${EndIf}
+    ; The version before the last update still runs from there.
+    IntOp $Tries $Tries + 1
+    ${If} $Tries > 40
+      StrCpy $Lost "${OLD}"
+      Abort "@NAME@ still runs, so nothing was changed. Quit it and start this again."
+    ${EndIf}
+    Sleep 250
+  ${Loop}
   SetOutPath "${NEW}"
   File /r "stage\*.*"
   File "/oname=${LIST}" "files.list"
@@ -302,6 +323,7 @@ Section "Install"
     StrCpy $Failed ""
     ${Each} old Check
     ${Each} new Check
+    ${Each} new Have
     ${If} $Failed == ""
       ${SaveList} old
       ${SaveList} new

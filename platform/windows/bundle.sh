@@ -152,7 +152,9 @@ PY
         "@EXE@=$EXE" "@VERSION@=$VER" "@PUBLISHER@=$PUB" "@ICON_LINE@=$ICON_LINE"
 
     # Paths in it are relative to its own folder.
-    "${MAKENSIS:-makensis}" -V2 -INPUTCHARSET UTF8 "$WORK/installer.nsi"
+    # Without a UTF-8 locale it can crash.
+    case "$(uname -s)" in Darwin) utf8=en_US.UTF-8 ;; *) utf8=C.UTF-8 ;; esac
+    LC_ALL="$utf8" "${MAKENSIS:-makensis}" -V2 -INPUTCHARSET UTF8 "$WORK/installer.nsi"
     mv -f "$WORK/setup.exe" "$OUT"
     ;;
 *)

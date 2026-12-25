@@ -95,6 +95,15 @@ echo ancient > "$APP/.update/old/App.exe"
 check "with leftovers: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
 tree "$APP" > /tmp/after
 check "with leftovers: no file is different" cmp /tmp/whole /tmp/after
+mkdir -p "$APP/.update/old"
+cp "$APP/helper.exe" "$APP/.update/old/App.exe"
+"$W64" "$APP/.update/old/App.exe" wait >/dev/null 2>&1 &
+sleep 3
+check "while the version before the last still runs: refused with 3" [ "$(code $S/app2.exe /S)" = 3 ]
+quit App.exe
+rm -rf "$APP/.update"
+tree "$APP" > /tmp/after
+check "while the version before the last still runs: no file is different" cmp /tmp/whole /tmp/after
 # Two setup programs at once.
 code $S/app2.exe /S > /tmp/first &
 FIRST=$!
