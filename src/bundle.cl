@@ -7,7 +7,7 @@ pub struct Bundle {
     wanted: bool, identifier: String, executable: String, icon: String, category: String,
     copyright: String, minimum: String, number: String, plist: String, entitlements: String,
     helpers: Vec<String>, sources: Vec<String>, targets: Vec<String>,
-    programs: Vec<String>, grants: Vec<String>, agent: bool, error: String
+    programs: Vec<String>, grants: Vec<String>, windows_icon: String, windows_helpers: Vec<String>, publisher: String, agent: bool, error: String
 }
 
 fn header(line: String) -> bool { line.starts_with("[") && line.ends_with("]") && !line.contains("=") }
@@ -43,7 +43,7 @@ fn identifier(id: String) -> bool {
 pub fn read(source: String) -> Bundle {
     let mut b = Bundle { wanted: false, identifier: "", executable: "", icon: "", category: "", copyright: "",
         minimum: "14.0", number: "", plist: "", entitlements: "", helpers: Vec::new(), sources: Vec::new(),
-        targets: Vec::new(), programs: Vec::new(), grants: Vec::new(), agent: false, error: "" };
+        targets: Vec::new(), programs: Vec::new(), grants: Vec::new(), windows_icon: "", windows_helpers: Vec::new(), publisher: "", agent: false, error: "" };
     let mut section = String::new();
     let mut pending = String::new();
     let mut seen: String = "\n";
@@ -95,13 +95,13 @@ pub fn read(source: String) -> Bundle {
         let parsed = std::json::parse(raw.clone());
         if parsed.is_err() || raw.contains("\\u00") { b.error = "invalid value for " + key; return b; }
         let v = parsed.unwrap();
-        if section == "[bundle]" && key == "helpers" {
-            if !v.is_array() { b.error = "expected string array: helpers"; return b; }
+        if section == "[bundle]" && (key == "helpers" || key == "windows_helpers") {
+            if !v.is_array() { b.error = "expected string array: " + key; return b; }
             let mut i: usize = 0;
             while i < v.len() {
                 let path = crate::relative(v.at(i).unwrap().as_str().unwrap_or(""));
-                if path == "" { b.error = "helpers are files in the app's folder"; return b; }
-                b.helpers.push(path);
+                if path == "" { b.error = key + " are files in the app's folder"; return b; }
+                if key == "windows_helpers" { b.windows_helpers.push(path); } else { b.helpers.push(path); }
                 i += 1;
             }
             continue;
@@ -119,13 +119,15 @@ pub fn read(source: String) -> Bundle {
         if key == "identifier" { b.identifier = text; }
         else if key == "executable" { b.executable = text; }
         else if key == "copyright" { b.copyright = text; }
+        else if key == "publisher" { b.publisher = text; }
         else if key == "category" { b.category = text.replace("public.app-category.", ""); }
         else if key == "minimum_macos" { b.minimum = text; }
         else if key == "build" { b.number = text; }
-        else if key == "icon" || key == "info_plist" || key == "entitlements" {
+        else if key == "icon" || key == "windows_icon" || key == "info_plist" || key == "entitlements" {
             let path = crate::relative(text.clone());
             if path == "" { b.error = "not a file in the app's folder: " + text; return b; }
             if key == "icon" { b.icon = path.clone(); }
+            if key == "windows_icon" { b.windows_icon = path.clone(); }
             if key == "info_plist" { b.plist = path.clone(); }
             if key == "entitlements" { b.entitlements = path; }
         } else { b.error = "unknown field: [bundle]" + key; return b; }
@@ -137,7 +139,8 @@ pub fn read(source: String) -> Bundle {
     else if b.category != "" && (!crate::valid_name(b.category.clone(), "") || b.category.contains("_")) { b.error = "category is like \"developer-tools\""; }
     else if !digits(b.minimum.clone(), 3) || b.minimum.split(".")[0].parse_i64().unwrap_or(0) < 11 { b.error = "minimum_macos is a version, 11.0 or later"; }
     else if b.number != "" && !digits(b.number.clone(), 3) { b.error = "build is one to three numbers with dots"; }
-    else if b.icon != "" && !b.icon.ends_with(".icns") && !b.icon.ends_with(".png") { b.error = "icon is an .icns or .png file"; }
+    else if b.icon != "" && !b.icon.ends_with(".icns") && !b.icon.ends_with(".png") && !b.icon.ends_with(".ico") { b.error = "icon is an .icns, .ico or .png file"; }
+    else if b.windows_icon != "" && !b.windows_icon.ends_with(".ico") && !b.windows_icon.ends_with(".png") { b.error = "windows_icon is an .ico or .png file"; }
     b
 }
 
@@ -196,7 +199,10 @@ pub fn problem(b: Bundle, root: String, name: String, version: String, media: i6
     #[cfg(target_os = "macos")]
     if !digits(version, 3) && b.number == "" { return "[app] version is not one to three numbers, so set build in [bundle]"; }
     let mut files: Vec<String> = Vec::new();
-    if b.icon != "" { files.push(b.icon.clone()); }
+    if b.icon != "" {
+        if b.icon.ends_with(".ico") { return "icon on macOS must be .icns or .png"; }
+        files.push(b.icon.clone());
+    }
     for path in b.helpers.clone() { files.push(path); }
     for path in b.sources.clone() { files.push(path); }
     for path in files { if inside(root.clone(), path.clone()) == "" { return "missing or unsafe file: " + path; } }
@@ -705,6 +711,52 @@ pub fn install(app: String, out: String, work: String) -> String {
     let why = tool("/bin/mv", list(app, out.clone()), "");
     if why != "" && replace { tool("/bin/mv", list(old, out), ""); }
     why
+}
+
+
+// ---- Windows resources (.rc / manifest / .ico) and NSIS setup.exe --------
+
+fn win_icon_src(b: Bundle, root: String) -> String {
+    let rel = if b.windows_icon != "" { b.windows_icon } else if b.icon != "" && !b.icon.ends_with(".icns") { b.icon } else { "" };
+    if rel == "" { "" } else { inside(root, rel) }
+}
+
+pub fn problem_windows(b: Bundle, root: String, name: String, version: String) -> String {
+    if name.contains("/") || name.contains("\\") || name.contains(":") || name.starts_with(".") || name.contains("\n") || name.len() > 200 { return "[app] name cannot name a Windows installer"; }
+    if version == "" { return "[app] version is empty"; }
+    let rel = if b.windows_icon != "" { b.windows_icon.clone() } else if b.icon != "" && !b.icon.ends_with(".icns") { b.icon.clone() } else { "" };
+    if rel != "" && inside(root.clone(), rel.clone()) == "" { return "missing or unsafe file: " + rel; }
+    for path in b.windows_helpers.clone() { if inside(root.clone(), path.clone()) == "" { return "missing or unsafe file: " + path; } }
+    for path in b.sources.clone() { if inside(root.clone(), path.clone()) == "" { return "missing or unsafe file: " + path; } }
+    ""
+}
+
+pub fn make_win_resources(b: Bundle, sdk: String, root: String, name: String, version: String, tmp: String) -> String {
+    let mut args = list(crate::join(sdk.clone(), "platform/windows/bundle.sh"), "res");
+    args.push(sdk); args.push(tmp); args.push(name); args.push(version);
+    args.push(b.identifier.clone()); args.push(b.executable.clone());
+    args.push(b.copyright.clone()); args.push(b.publisher.clone());
+    args.push(win_icon_src(b, root));
+    let why = tool("/bin/sh", args, "");
+    if why != "" { return "!" + why; }
+    "build/app.res.o"
+}
+
+pub fn assemble_windows(b: Bundle, sdk: String, root: String, name: String, version: String, program: String, work: String, out: String) -> String {
+    let mut helpers = String::new();
+    for path in b.windows_helpers.clone() { helpers.push_str(inside(root.clone(), path) + "\n"); }
+    let mut res = String::new();
+    let mut i: usize = 0;
+    while i < b.sources.len() {
+        res.push_str(inside(root.clone(), b.sources[i].clone()) + "\t" + b.targets[i].clone() + "\n");
+        i += 1;
+    }
+    let mut args = list(crate::join(sdk.clone(), "platform/windows/bundle.sh"), "nsis");
+    args.push(sdk); args.push(work); args.push(out); args.push(program);
+    args.push(name); args.push(version); args.push(b.identifier.clone());
+    args.push(b.executable.clone()); args.push(b.publisher.clone());
+    args.push(win_icon_src(b, root)); args.push(helpers); args.push(res);
+    tool("/bin/sh", args, "")
 }
 
 #[test]

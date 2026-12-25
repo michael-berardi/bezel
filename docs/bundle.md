@@ -1,7 +1,8 @@
 # App bundles
 
 `bezel build` makes one program. Add `[bundle]` to `bezel.toml` and it makes a
-complete, signed `.app` on macOS or a type-2 `.AppImage` on Linux. An app without `[bundle]` builds
+complete, signed `.app` on macOS, an `.AppImage` on Linux, or a setup program
+for Windows that installs for one user. An app without `[bundle]` builds
 as before.
 
 ```toml
@@ -109,3 +110,34 @@ bezel build --no-bundle -o myapp_bin myapp        # only the ELF program
   and `fs_roots` live in `${XDG_DATA_HOME:-$HOME/.local/share}/<identifier>`.
 - For offline builds, set `BEZEL_APPIMAGE_RUNTIME` to a local copy of the pinned
   runtime (still verified by SHA-256).
+## Windows installer (NSIS)
+
+Build a Windows x86_64 installer natively on Windows or cross-compile from macOS
+(with `x86_64-w64-mingw32-gcc`, `x86_64-w64-mingw32-windres`, `makensis`, and
+Clack targeting `x86_64-pc-windows-gnu`):
+
+```sh
+bezel bundle --target x86_64-pc-windows-gnu --release -o out/MyApp-1.2.3-setup.exe myapp
+bezel build  --target x86_64-pc-windows-gnu --release --no-bundle -o out/MyApp.exe myapp
+```
+
+- Embeds the program icon (`[bundle] windows_icon` or `icon`, `.ico` or `.png`
+  automatically wrapped into a Vista+ `.ico`), `VS_VERSION_INFO`, and an
+  application manifest (`PerMonitorV2` DPI awareness, UTF-8 active code page,
+  `asInvoker` execution level, Common Controls v6).
+- `[bundle] windows_helpers` copies sibling executables or DLLs next to the app
+  executable; `[bundle.resources]` copies files and folders into `resources\`.
+- The NSIS installer uses `RequestExecutionLevel user` (no UAC / no admin),
+  installs to `%LOCALAPPDATA%\<AppName>`, creates a Start Menu shortcut, and
+  writes `Uninstall.exe` plus the `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\<identifier>`
+  entry (including `QuietUninstallString`).
+- **Self-update:** an app that downloads and verifies a newer `setup.exe` can
+  launch `setup.exe /S /LAUNCH` and call `bezel_quit(0)`. In silent mode `/S`
+  the installer waits up to 10 seconds for the exiting executable to unlock,
+  replaces it in place, updates the registry version, and relaunches the app
+  when `/LAUNCH` is passed.
+- **WebView2 Runtime:** Bezel locates the installed Evergreen WebView2 Runtime
+  (110 or later) directly through the Windows registry without shipping
+  `WebView2Loader.dll`. If the runtime is missing, the app prints a named error
+  with Microsoft's download address (`https://developer.microsoft.com/en-us/microsoft-edge/webview2/`)
+  and shows an error dialog in windowed runs.

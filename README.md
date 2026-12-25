@@ -32,7 +32,7 @@ cd bezel
 make install PREFIX="$HOME/.local"
 ```
 
-Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline) is built, tested and bundles AppImages; Windows is in progress. [Other ways to install](docs/guide.md#quick-start)
+Apps for Linux (GTK 3 and WebKitGTK) are AppImages, those for Windows 10 and 11 (WebView2) have a setup program. [Other ways to install](docs/guide.md#quick-start)
 
 ## First app
 

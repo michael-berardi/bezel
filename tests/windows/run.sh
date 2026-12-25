@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
+# Cross-compile and verify Bezel for Windows x86_64 (MinGW-w64 + NSIS + Wine).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+WORK="${BEZEL_WIN_WORK:-$HOME/.cache/agent-scratch/uvport/bezel-windows/test-run}"
+CC="${MINGW_CC:-x86_64-w64-mingw32-gcc}"
+CLACK_WIN="${CLACK_WINDOWS:-$HOME/dev/clack-windows/build/clack}"
+DOCKER_CTX="${BEZEL_DOCKER_CONTEXT:-colima-uvport}"
+WINE_IMAGE="${BEZEL_WINE_IMAGE:-uvport-bezel-windows-wine}"
+
+WIN_LIBS=(-static -luser32 -lgdi32 -lshell32 -lshlwapi -lcomdlg32 -lole32 -loleaut32 -luuid -ldwmapi -ladvapi32 -lbcrypt -lversion)
+
+rm -rf "$WORK"
+mkdir -p "$WORK"
+
+echo "=== 1. Cross-compile platform/windows/bezel_win.c (-Wall -Wextra -Werror) ==="
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/platform" \
+    -c "$ROOT/platform/windows/bezel_win.c" -o "$WORK/bezel_win.o"
+echo "PASS bezel_win.c compiled cleanly"
+
+if [ -d "$HOME/dev/clack-windows/runtime" ]; then
+    "$CC" -std=c11 -O2 -Wall -Wextra -Werror -DBEZEL_UPDATE_NOTICE=1 \
+        -I"$ROOT/platform" -I"$HOME/dev/clack-windows/runtime" \
+        -c "$ROOT/platform/bezel_clack_bridge.c" -o "$WORK/bridge.o"
+    echo "PASS bezel_clack_bridge.c + bezel_update.h compiled cleanly"
+fi
+
+echo "=== 2. Compile native Win32 test suite, mock WebView2 DLL & real-Windows self-test ==="
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/platform" \
+    "$ROOT/tests/windows/test_win_native.c" "${WIN_LIBS[@]}" \
+    -o "$WORK/test_win_native.exe"
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -shared -I"$ROOT/platform" \
+    "$ROOT/tests/windows/mock_wv2.c" -lole32 \
+    -o "$WORK/EmbeddedBrowserWebView.dll"
+"$CC" -std=c11 -O2 -Wall -Wextra -Werror -I"$ROOT/platform" \
+    "$ROOT/tests/windows/bezel_selftest.c" "$WORK/bezel_win.o" "${WIN_LIBS[@]}" \
+    -o "$WORK/bezel_selftest.exe"
+echo "PASS test_win_native.exe, EmbeddedBrowserWebView.dll, bezel_selftest.exe built"
+
+echo "=== 3. Build Clack+Bezel Windows app & per-user NSIS setup.exe ==="
+APP="$WORK/sample_app"
+mkdir -p "$APP/web" "$APP/assets"
+cat > "$APP/bezel.toml" << 'TOML'
+[app]
+name = "BezelWinSample"
+version = "1.2.3"
+single_instance = "com.example.bezelwinsample"
+
+[window]
+width = 800
+height = 600
+resizable = true
+center = true
+file_drops = true
+
+[security]
+capabilities = ["ping", "app:info", "window:control", "events"]
+
+[bundle]
+identifier = "com.example.bezelwinsample"
+executable = "BezelWinSample"
+icon = "assets/icon.png"
+publisher = "Pareto Cybernetics"
+copyright = "Copyright 2026 Pareto Cybernetics"
+
+[bundle.resources]
+"assets/hello.txt" = "hello.txt"
+TOML
+cat > "$APP/web/index.html" << 'HTML'
+<!doctype html><html><meta charset="utf-8"><title>Sample</title><body><h1>Hello Windows</h1></body></html>
+HTML
+printf "resource payload\n" > "$APP/assets/hello.txt"
+python3 - "$APP/assets/icon.png" << 'PY'
+import struct, sys, zlib
+w, h = 64, 64
+raw = b"".join(b"\x00" + b"\x40\xa0\xff\xff" * w for _ in range(h))
+def chunk(t, d):
+    return struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+open(sys.argv[1], "wb").write(png)
+PY
+
+HAS_CLACK_WIN=0
+if [ -x "$CLACK_WIN" ] && [ -x "$ROOT/build/bezel" ]; then
+    HAS_CLACK_WIN=1
+    BEZEL_HOME="$ROOT" CLACK="$CLACK_WIN" "$ROOT/build/bezel" build \
+        --target x86_64-pc-windows-gnu --release --no-bundle \
+        -o "$WORK/BezelWinSample-plain.exe" "$APP"
+    BEZEL_HOME="$ROOT" CLACK="$CLACK_WIN" "$ROOT/build/bezel" bundle \
+        --target x86_64-pc-windows-gnu --release \
+        -o "$WORK/BezelWinSample-1.2.3-setup.exe" "$APP"
+    echo "PASS Clack+Bezel Windows PE32+ exe and NSIS setup.exe built"
+else
+    echo "SKIP Clack+Bezel Windows bundle build (need build/bezel and $CLACK_WIN)"
+fi
+
+echo "=== 4. Run Windows verification suite in Wine (headless Xvfb) ==="
+docker --context "$DOCKER_CTX" run --rm --name "uvport-bezel-windows-test-$$" \
+    --platform linux/amd64 \
+    -v "$WORK:/work" \
+    -e HAS_CLACK_WIN="$HAS_CLACK_WIN" \
+    -e WINEDLLOVERRIDES="mscoree,mshtml,winemenubuilder.exe=" \
+    "$WINE_IMAGE" \
+    bash -ceu '
+        Xvfb :99 -screen 0 1280x800x24 >/dev/null 2>&1 &
+        XPID=$!
+        export DISPLAY=:99
+        trap "wineserver -k >/dev/null 2>&1 || true; kill $XPID 2>/dev/null || true" EXIT
+        sleep 0.5
+        W64=/usr/lib/wine/wine64
+        [ -x "$W64" ] || W64=wine
+        wineserver -p 300
+
+        echo "--- 4a. Native Win32 120-check suite ---"
+        timeout 120 "$W64" /work/test_win_native.exe
+
+        echo "--- 4b. Two-process single-instance Named Pipe handoff ---"
+        timeout 120 "$W64" /work/test_win_native.exe --si-test
+
+        echo "--- 4c. Restart (CreateProcessW self-relaunch) ---"
+        rm -f /work/restart.ok
+        timeout 120 "$W64" /work/test_win_native.exe --restart-test "Z:\work\restart.ok"
+        for _ in $(seq 1 50); do [ -f /work/restart.ok ] && break; sleep 0.1; done
+        grep -q "restarted-ok" /work/restart.ok
+        echo "PASS restart launched child process"
+
+        echo "--- 4d. Missing WebView2 Runtime named error with download URL ---"
+        set +e
+        ERR_OUT=$(timeout 120 "$W64" /work/bezel_selftest.exe "Z:\work\selftest_out" 2>&1)
+        ERR_RC=$?
+        set -e
+        test "$ERR_RC" -eq 1
+        echo "$ERR_OUT" | grep -q "https://developer.microsoft.com/en-us/microsoft-edge/webview2/"
+        echo "PASS missing WebView2 error: $(echo "$ERR_OUT" | grep "WebView2 Runtime" | head -n 1)"
+
+        echo "--- 4e. WebView2 Registry discovery + COM Options4 custom scheme (tauri://localhost) ---"
+        mkdir -p "/root/.wine/drive_c/MockWV2/125.0.0.1/EBWebView/x64"
+        cp /work/EmbeddedBrowserWebView.dll "/root/.wine/drive_c/MockWV2/125.0.0.1/EBWebView/x64/EmbeddedBrowserWebView.dll"
+        "$W64" reg add "HKCU\Software\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" /v EBWebView /t REG_SZ /d "C:\MockWV2\125.0.0.1" /f >/dev/null
+        rm -f /work/mock_wv2.log
+        BEZEL_MOCK_WV2_LOG="Z:\work\mock_wv2.log" timeout 120 "$W64" /work/test_win_native.exe --wv2-loader 2>/dev/null || true
+        test -f /work/mock_wv2.log
+        grep -q "check=1 runtimeType=0" /work/mock_wv2.log
+        grep -q "scheme=tauri secure=1 auth=1" /work/mock_wv2.log
+        grep -q "origin=tauri://localhost" /work/mock_wv2.log
+        "$W64" reg delete "HKCU\Software\Microsoft\EdgeUpdate\ClientState\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" /f >/dev/null
+        rm -rf /root/.wine/drive_c/MockWV2
+        echo "PASS WebView2 Registry + COM Options4 verified:"
+        cat /work/mock_wv2.log
+
+        if [ "$HAS_CLACK_WIN" = "1" ]; then
+            echo "--- 4f. Standalone Clack+Bezel Windows exe (--manifest & missing WV2) ---"
+            MAN=$(timeout 120 "$W64" /work/BezelWinSample-plain.exe --manifest)
+            echo "$MAN" | grep -q "name.:.BezelWinSample"
+            echo "$MAN" | grep -q "os.:.windows"
+            echo "$MAN" | grep -q "arch.:.x86_64"
+            echo "PASS Clack+Bezel Windows --manifest verified"
+
+            echo "--- 4g. Per-user NSIS setup.exe silent /S install, verify, and /S uninstall ---"
+            timeout 120 wine /work/BezelWinSample-1.2.3-setup.exe /S
+            APP_DIR="/root/.wine/drive_c/users/root/AppData/Local/BezelWinSample"
+            test -f "$APP_DIR/BezelWinSample.exe"
+            test -f "$APP_DIR/Uninstall.exe"
+            test -f "$APP_DIR/resources/hello.txt"
+            grep -q "resource payload" "$APP_DIR/resources/hello.txt"
+            SM_LNK="/root/.wine/drive_c/users/root/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/BezelWinSample/BezelWinSample.lnk"
+            test -f "$SM_LNK"
+            "$W64" reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.example.bezelwinsample" | grep -q "DisplayVersion.*1.2.3"
+            MAN2=$(timeout 120 "$W64" "$APP_DIR/BezelWinSample.exe" --manifest)
+            echo "$MAN2" | grep -q "name.:.BezelWinSample"
+            echo "PASS NSIS silent /S install, resources, Start Menu .lnk, HKCU Uninstall key, and installed exe verified"
+
+            timeout 120 wine "$APP_DIR/Uninstall.exe" /S
+            for _ in $(seq 1 30); do [ ! -f "$APP_DIR/BezelWinSample.exe" ] && break; sleep 0.2; done
+            test ! -f "$APP_DIR/BezelWinSample.exe"
+            test ! -f "$SM_LNK"
+            if "$W64" reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.example.bezelwinsample" >/dev/null 2>&1; then
+                echo "FAIL: Uninstall registry key still present"
+                exit 1
+            fi
+            echo "PASS NSIS silent /S uninstall cleaned exe, shortcut, and registry key"
+        fi
+    '
+echo "ALL WINDOWS TESTS PASSED"

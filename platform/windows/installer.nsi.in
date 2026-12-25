@@ -1,0 +1,72 @@
+Unicode True
+Name "@NAME@"
+OutFile "@OUT@"
+InstallDir "$LOCALAPPDATA\@NAME@"
+InstallDirRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "InstallLocation"
+RequestExecutionLevel user
+SetCompressor /SOLID lzma
+@ICON_LINE@
+!include "FileFunc.nsh"
+Page directory
+Page instfiles
+UninstPage uninstConfirm
+UninstPage instfiles
+Section "Install"
+  SetOutPath "$INSTDIR"
+  ; Self-update: wait up to 10 s for a running copy to exit.
+  StrCpy $0 0
+  wait_old:
+    IfFileExists "$INSTDIR\@EXE@" 0 copy_files
+    ClearErrors
+    Delete "$INSTDIR\@EXE@"
+    IfErrors 0 copy_files
+    IntOp $0 $0 + 1
+    IntCmp $0 40 copy_files 0 copy_files
+    Sleep 250
+    Goto wait_old
+  copy_files:
+  File /r "@STAGE@\*.*"
+  WriteUninstaller "$INSTDIR\Uninstall.exe"
+  ; An installer of another kind keeps its entry under the app's name: one entry is enough for one folder.
+  ReadRegStr $1 HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@" "InstallLocation"
+  StrCmp $1 "$INSTDIR" 0 +2
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@"
+  StrCmp $1 '"$INSTDIR"' 0 +2
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@NAME@"
+  CreateDirectory "$SMPROGRAMS\@NAME@"
+  CreateShortcut "$SMPROGRAMS\@NAME@\@NAME@.lnk" "$INSTDIR\@EXE@"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "DisplayName" "@NAME@"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "DisplayVersion" "@VERSION@"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "Publisher" "@PUBLISHER@"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "InstallLocation" "$INSTDIR"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "DisplayIcon" "$INSTDIR\@EXE@"
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "UninstallString" "$\"$INSTDIR\Uninstall.exe$\""
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "QuietUninstallString" "$\"$INSTDIR\Uninstall.exe$\" /S"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoModify" 1
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@" "NoRepair" 1
+  ${GetParameters} $1
+  ${GetOptions} $1 "/LAUNCH" $2
+  IfErrors no_launch
+    Exec '"$INSTDIR\@EXE@"'
+  no_launch:
+SectionEnd
+Section "Uninstall"
+  StrCpy $0 0
+  wait_uninst:
+    IfFileExists "$INSTDIR\@EXE@" 0 do_uninst
+    ClearErrors
+    Delete "$INSTDIR\@EXE@"
+    IfErrors 0 do_uninst
+    IntOp $0 $0 + 1
+    IntCmp $0 40 do_uninst 0 do_uninst
+    Sleep 250
+    Goto wait_uninst
+  do_uninst:
+  Delete "$SMPROGRAMS\@NAME@\@NAME@.lnk"
+  RMDir "$SMPROGRAMS\@NAME@"
+  RMDir /r "$INSTDIR\resources"
+  Delete "$INSTDIR\Uninstall.exe"
+  Delete "$INSTDIR\*.*"
+  RMDir "$INSTDIR"
+  DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@"
+SectionEnd

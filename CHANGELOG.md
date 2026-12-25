@@ -2,13 +2,15 @@
 
 ## Unreleased
 
-### Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline)
+### New
+- **Linux** (x86-64 and arm64, from Ubuntu 22.04 on) and **Windows 10 and 11** (x86-64) have everything the Mac has: several windows, page origins that keep their storage, large and raw replies, file drops, menus, tray, dialogs, clipboard, links, media permissions, one instance, restart and the update notice. [What differs](docs/desktop.md)
+- **`bezel build` makes the download:** an AppImage on Linux, and a setup program for Windows that installs for one user, without administrator rights. The Windows program can be built on a Mac or Linux with MinGW-w64 and NSIS. [App bundles](docs/bundle.md)
+- `[native]` has `windows_c_sources` and `windows_link_libs`, `[bundle]` has `windows_icon`, `windows_helpers` and `publisher`.
 
-- Full desktop platform layer in `platform/linux/bezel_linux.c`: multiple labelled windows with per-window capabilities, window options and control (`setSize`, `setMinSize`, `setPosition`, `center`, `show`/`hide`/`focus`, `minimize`/`maximize`/`fullscreen`, `setAlwaysOnTop`, `setTheme`, `setCloseGuard`, `close`/`destroy`, `startDragging`), window events, file drops with paths and coordinates, custom menus and accelerators, dialogs (`directory`, `multiple`, `defaultPath`), clipboard, opener, media permissions, single instance (Unix socket + `flock` + `SO_PEERCRED`), restart, resource paths, crash recovery and headless/mirror automation.
-- Custom page origins (such as `tauri://localhost`) with persistent `localStorage` and `IndexedDB` under `$XDG_DATA_HOME/<identifier>`, Range requests (`206 Partial Content`), CSP on every asset, and one-shot self-fetch for large JSON replies and raw bytes (`ArrayBuffer`).
-- System tray via `dlopen` of `libayatana-appindicator3.so.1` / `libappindicator3.so.1`, logging a named warning and continuing cleanly when neither library is installed.
-- Linux AppImage bundling (`bezel build` with `[bundle]`): own small `AppRun`, `.desktop`, icon, ELF helpers, resources, built without FUSE via `mksquashfs` and the SHA-256-pinned type-2 runtime (`20251108`, MIT), dynamically linking system `libwebkit2gtk-4.1` (verified on clean Ubuntu 22.04 and 24.04 containers).
-- Automated Linux Docker test suite under `tests/linux/` (`Dockerfile`, `desktop_linux.c`, `run.sh`).
+### Good to know
+- Linux apps use the system's GTK 3 and WebKitGTK 4.1, Windows apps its WebView2 runtime (110 or later). Both say what is missing.
+- Setup programs are not signed yet; sign them with your own certificate.
+
 
 ## 0.6.1 - 2026-12-25
 

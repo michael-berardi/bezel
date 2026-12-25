@@ -4,15 +4,12 @@ Several windows, window control, events, file drops, menus, single instance,
 restart, links and media permissions. Everything here is off until native code
 or `bezel.toml` asks for it, and the page may do none of it until granted.
 
-**Platforms.** macOS and Linux (GTK3 + WebKit2GTK 4.1, Ubuntu 22.04 baseline)
-have the desktop layer: multiple windows, window control, events, custom page
-origins, Range requests, large replies and raw bytes, file drops, menus and
-accelerators, system tray (via dlopen'd Ayatana/AppIndicator, warning cleanly
-when absent), dialogs, clipboard, opener, media permissions, single instance,
-restart and resource paths. On Linux, `vibrancy` is tracked in state as a no-op
-and `transparent` needs a compositor. Windows currently has calls answered later,
-the start hook, per-window permissions, `openUrl`, the window label and errors
-with values.
+**Platforms.** macOS, Linux (GTK 3 and WebKitGTK 4.1, from Ubuntu 22.04 on) and
+Windows 10 and 11 (WebView2) have all of it. What differs: traffic lights are
+macOS only. `vibrancy` is Mica or Acrylic on Windows 11, and nothing on Linux,
+where `transparent` needs a compositor. The tray on Linux needs
+`libayatana-appindicator3` or `libappindicator3`; without one the app says so
+and goes on.
 
 ## Native code
 
