@@ -7,7 +7,7 @@ pub struct Bundle {
     wanted: bool, identifier: String, executable: String, icon: String, category: String,
     copyright: String, minimum: String, number: String, plist: String, entitlements: String,
     helpers: Vec<String>, sources: Vec<String>, targets: Vec<String>,
-    programs: Vec<String>, grants: Vec<String>, windows_icon: String, windows_helpers: Vec<String>, publisher: String, agent: bool, error: String
+    programs: Vec<String>, grants: Vec<String>, windows_icon: String, windows_helpers: Vec<String>, publisher: String, arch: String, agent: bool, error: String
 }
 
 fn header(line: String) -> bool { line.starts_with("[") && line.ends_with("]") && !line.contains("=") }
@@ -43,7 +43,7 @@ fn identifier(id: String) -> bool {
 pub fn read(source: String) -> Bundle {
     let mut b = Bundle { wanted: false, identifier: "", executable: "", icon: "", category: "", copyright: "",
         minimum: "14.0", number: "", plist: "", entitlements: "", helpers: Vec::new(), sources: Vec::new(),
-        targets: Vec::new(), programs: Vec::new(), grants: Vec::new(), windows_icon: "", windows_helpers: Vec::new(), publisher: "", agent: false, error: "" };
+        targets: Vec::new(), programs: Vec::new(), grants: Vec::new(), windows_icon: "", windows_helpers: Vec::new(), publisher: "", arch: "", agent: false, error: "" };
     let mut section = String::new();
     let mut pending = String::new();
     let mut seen: String = "\n";
@@ -212,8 +212,7 @@ pub fn problem(b: Bundle, root: String, name: String, version: String, media: i6
     #[cfg(target_os = "linux")]
     {
         if b.icon != "" && !b.icon.ends_with(".png") { return "Linux AppImage icon must be a .png file"; }
-        let arch = std::env::arch();
-        if arch != "x86_64" && arch != "aarch64" { return "Linux AppImage is supported on x86_64 and aarch64 only"; }
+        if b.arch != "x86_64" && b.arch != "aarch64" { return "Linux AppImage is supported on x86_64 and aarch64 only"; }
         let mut check: Vec<String> = Vec::new();
         check.push("-version");
         if tool("mksquashfs", check, "") != "" { return "cannot find mksquashfs (install squashfs-tools)"; }
@@ -455,8 +454,7 @@ fn file_sha256(path: String) -> String {
 // Returns the verified AppImage type-2 runtime path, or "!error".
 // Pinned to AppImage/type2-runtime release 20251108 (MIT license).
 #[cfg(target_os = "linux")]
-fn appimage_runtime(sdk: String, work: String) -> String {
-    let arch = std::env::arch();
+fn appimage_runtime(sdk: String, work: String, arch: String) -> String {
     let expected = if arch == "x86_64" {
         "2fca8b443c92510f1483a883f60061ad09b46b978b2631c807cd873a47ec260d"
     } else if arch == "aarch64" {
@@ -590,7 +588,7 @@ fn assemble_linux(b: Bundle, root: String, sdk: String, name: String, version: S
     let refused = tool("/bin/chmod", modes, "");
     if refused != "" { return refused; }
 
-    let runtime = appimage_runtime(sdk, work.clone());
+    let runtime = appimage_runtime(sdk, work.clone(), b.arch);
     if runtime.starts_with("!") { return runtime.slice(1, runtime.len()); }
 
     let squash = crate::join(work, "app.squashfs");

@@ -236,6 +236,7 @@ pub fn app(root: String, app: crate::App, config: String, manifest: String, targ
         else { out = "bezel-app"; }
     }
     b.agent = !app.dock;
+    b.arch = if triple == "" { std::env::arch() } else if triple.starts_with("arm64") { "aarch64" } else { triple.split("-").next().unwrap_or("") };
     if b.wanted {
         let why = if os == "windows" { crate::bundle::problem_windows(b.clone(), root.clone(), app.name.clone(), app.version.clone()) }
             else { crate::bundle::problem(b.clone(), root.clone(), app.name.clone(), app.version.clone(), app.media) };

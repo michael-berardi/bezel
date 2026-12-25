@@ -108,6 +108,8 @@ bezel build --no-bundle -o myapp_bin myapp        # only the ELF program
   Ubuntu 22.04 and Ubuntu 24.04 containers).
 - At run time, `bezel_resource_path` resolves inside `$APPDIR/usr/share/resources`,
   and `fs_roots` live in `${XDG_DATA_HOME:-$HOME/.local/share}/<identifier>`.
+- `--target x86_64-unknown-linux-gnu` makes one for x86-64 on arm64 Linux, with
+  `g++-x86-64-linux-gnu` and the development files of GTK and WebKitGTK for amd64.
 - For offline builds, set `BEZEL_APPIMAGE_RUNTIME` to a local copy of the pinned
   runtime (still verified by SHA-256).
 ## Windows installer (NSIS)
