@@ -116,6 +116,7 @@ fn save_settings(s: Settings) -> bool {
 // ~/.curlrc is ignored. HTTPS only, or local files only when a test says so.
 fn curl(url: String, out: String, seconds: i64, options: String, local: bool) -> String {
     let mut args = words("--disable --silent --show-error --fail --max-filesize 50000000 --user-agent bezel-update-check " + options);
+    if !local { args.push("--tlsv1.2"); }
     args.push("--proto");
     args.push(if local { "=file" } else { "=https" });
     args.push("--max-time");
@@ -253,6 +254,26 @@ fn plain_tree(path: String) -> bool {
     true
 }
 
+// On macOS, verify the unpacked program's Apple Developer ID signature,
+// identifier and team before running it. Local file:// tests may override the
+// requirement with BEZEL_UPDATE_REQUIREMENT (ignored for real HTTPS releases).
+fn verify_signature(program: String, local: bool) -> String {
+    if std::env::os() != "macos" { return ""; }
+    let mut req = "=anchor apple generic and identifier \"bezel\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"T63VT9UAY2\"";
+    if local {
+        let test_req = env("BEZEL_UPDATE_REQUIREMENT");
+        if test_req != "" { req = "=" + test_req; }
+    }
+    let mut args = words("--verify --strict -R");
+    args.push(req);
+    args.push("--");
+    args.push(program);
+    let result = std::process::run_timeout("/usr/bin/codesign", args, "/", 10000);
+    if result.ok { return ""; }
+    let cause = unsafe { bezel_plain(result.stderr_str, 300) }.trim();
+    if cause == "" { "code signature check failed" } else { "code signature check failed: " + cause }
+}
+
 // Download, verify and try the new version without touching the installed one.
 // The result is work/next: the marker, the program and its platform folder.
 fn prepare(work: String, version: String, previous: String) -> String {
@@ -289,9 +310,11 @@ fn prepare(work: String, version: String, previous: String) -> String {
     for part in words("clack.toml src platform runtime") {
         if std::fs::rename(crate::join(fresh.clone(), part.clone()), crate::join(sdk.clone(), part.clone())).is_err() { return "no " + part + " in " + name; }
     }
+    let sig = verify_signature(program.clone(), custom != "");
+    if sig != "" { return sig; }
     if program_version(program.clone()) != version || sdk_version(sdk.clone()) != version { return "the download does not run here as Bezel " + version; }
     // A Bezel that cannot build with the installed Clack is not an update.
-    let clack = crate::clack_version();
+    let clack = crate::build::clack_version();
     if clack != "not found" {
         std::env::set_var("BEZEL_HOME", sdk.clone());
         let app = crate::join(work.clone(), "app");

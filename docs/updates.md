@@ -36,7 +36,7 @@ There is no automatic check and no notice when:
 It goes to stderr after your command, at most once a day for each version:
 
 ```text
-bezel 0.5.0 available (you have 0.4.9) · run: bezel update
+bezel 0.6.0 available (you have 0.5.0) · run: bezel update
 turn on automatic updates: bezel update --auto on · skip: bezel update --skip
 ```
 
@@ -73,12 +73,15 @@ For every other copy, `bezel update` changes nothing and tells you what to do:
 
 `bezel update`:
 
-1. downloads `SHA256SUMS` and the archive from the GitHub release, over HTTPS,
-   into a private folder next to `share/bezel`;
+1. downloads `SHA256SUMS` and the archive from the GitHub release, over HTTPS
+   (TLS 1.2 or newer), into a private folder next to `share/bezel`;
 2. refuses the archive unless its SHA-256 matches;
-3. checks that the new `bezel` runs and, if Clack is installed, that it can
+3. on macOS, verifies the unpacked `bezel` program with `codesign --verify --strict`
+   against the Apple Developer ID certificate, identifier (`bezel`), and release
+   team (`T63VT9UAY2`) before running it;
+4. checks that the new `bezel` runs and, if Clack is installed, that it can
    build an app with your version of Clack;
-4. swaps the new `share/bezel` for the old one, then the new program for the old
+5. swaps the new `share/bezel` for the old one, then the new program for the old
    one. Each swap is a single step.
 
 If a step fails, the swap is undone, your version stays and the download is
@@ -90,7 +93,10 @@ The old version stays in `share/bezel.previous` until the new one has completed 
 command. If every command fails, it goes after a week. After that, `--rollback`
 downloads and checks the old release instead.
 
-The checksum comes from the same GitHub release as the archive. It catches a
+On macOS the code signature proves that the downloaded `bezel` executable was
+signed by the release team, and is checked before it is run. The `SHA256SUMS`
+checksum comes from the same GitHub release as the archive: on other systems,
+and for the bundled source files beside the executable, the checksum catches a
 damaged download, not a compromised release.
 
 ## Files

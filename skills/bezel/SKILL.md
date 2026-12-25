@@ -30,7 +30,7 @@ capabilities = ["ping", "app:info", "fs:list", "fs:read"]
 fs_roots = ["./notes/"]
 ```
 
-Create `notes/` outside `web/`. Call `await window.bezel.invoke('fs.read', {path:'notes/Welcome.md'})`; catch rejected promises. Paths include the declared root, use `/`, and cannot traverse links or `..`. `fs.list` returns filenames. `fs.write` needs a separate `fs:write` grant and `{path, content}`. Data roots are relative to the project for `run`/`ipc-call`, or the working directory for a standalone app. Create them before use. They are **not** embedded.
+Create `notes/` outside `web/`. Call `await window.bezel.invoke('fs.read', {path:'notes/Welcome.md'})`; catch rejected promises. Paths include the declared root, use `/`, and cannot traverse links or `..`. `fs.list` returns filenames. `fs.write` needs a separate `fs:write` grant and `{path, content}`. Data roots are relative to the project for `run`/`ipc-call`, the working directory for a standalone app, or Application Support for a bundle. Create them before use. They are **not** embedded.
 
 Other commands: `ping` returns `{pong:true, echo:payload}`; `app.info` returns app metadata; `crypto.sha256` accepts `{text}`; `json.canonical` returns a canonical JSON value. Grant the command name with `:` replacing `.`. Native `window.bezel.window`, `.clipboard` and `.dialog` helpers require `window`, `clipboard:read`, `clipboard:write` or `dialog`. Never display untrusted text with `innerHTML`.
 
@@ -46,4 +46,4 @@ build/my-app --manifest
 build/my-app --headless --eval 'document.title' --auto-exit-ms 15000
 ```
 
-`ipc-call` tests app commands without a GUI. Use a real WebView for DOM or platform helpers. `--eval` accepts an async expression or a function body with `return`; stdout is one JSON line. Check exit status and screenshot, then run the executable outside the checkout. `build` uses Clack and the Bezel source SDK (`BEZEL_HOME` if the CLI was relocated); the shipped file needs only the system WebView, not Clack, project files, or an HTTP port. Sign and package per platform.
+`ipc-call` tests app commands without a GUI. Use a real WebView for DOM or platform helpers. `--eval` accepts an async expression or a function body with `return`; stdout is one JSON line. Check exit status and screenshot, then run the executable outside the checkout. `build` uses Clack and the Bezel source SDK (`BEZEL_HOME` if the CLI was relocated); the shipped file needs only the system WebView, not Clack, project files, or an HTTP port. On macOS, `[bundle]` in `bezel.toml` makes a signed `.app` (`docs/bundle.md`); native C or Clack code and the start hook are in `docs/desktop.md`.

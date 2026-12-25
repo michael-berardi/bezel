@@ -18,7 +18,10 @@
 #include <windows.h>
 #else
 #ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
 #include <mach-o/dyld.h>
+#include <mach-o/fat.h>
+#include <mach-o/loader.h>
 #endif
 #include <dirent.h>
 #include <fcntl.h>
@@ -26,6 +29,10 @@
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#endif
+#ifdef __APPLE__
+#pragma clang attribute push(__attribute__((minsize)),                       \
+                             apply_to = function)
 #endif
 
 #define str clack_str_from_cstr
@@ -61,11 +68,63 @@ int64_t bezel_bridge_register_asset(ClackString path, ClackString bytes) {
     return 0;
 }
 
+/* The app's own native code: C or Objective-C (c_sources), Clack (clack_sources)
+ * or both. The weak functions are what an app gets that leaves one out. */
+#if defined(BEZEL_HAS_APP_PLUGIN) || defined(BEZEL_HAS_CLACK_APP)
+#define BEZEL_HAS_APP 1
+#define OPTIONAL __attribute__((weak))
+static ClackString native_commands;
 #ifdef BEZEL_HAS_APP_PLUGIN
 /* Return bezel_alloc'd JSON or bezel_ipc_error(), NULL if unhandled. */
 extern char *bezel_app_ipc(const char *cmd, const char *payload_json);
 extern void bezel_app_shutdown(void);
-static ClackString native_commands;
+/* Runs before the main window; see bezel_set_start_handler. */
+OPTIONAL int bezel_app_start(void) { return 0; }
+#endif
+#ifdef BEZEL_HAS_CLACK_APP
+OPTIONAL int64_t bezel_clack_start(void) { return 0; }
+OPTIONAL ClackString bezel_clack_ipc(ClackString cmd, ClackString payload) {
+    (void)cmd; (void)payload;
+    return clack_str_new();
+}
+OPTIONAL int64_t bezel_clack_window_event(ClackString window, ClackString event, ClackString json) {
+    (void)window; (void)event; (void)json;
+    return 0;
+}
+OPTIONAL void bezel_clack_stop(void) {}
+static int on_window(const char *window, const char *event, const char *json, void *ctx) {
+    (void)ctx;
+    ClackString w = str(window), e = str(event), j = str(json);
+    int refused = bezel_clack_window_event(w, e, j) != 0;
+    clack_str_drop(&w);
+    clack_str_drop(&e);
+    clack_str_drop(&j);
+    return refused;
+}
+#endif
+static int on_start(void *ctx) {
+    (void)ctx;
+    int64_t code = 0;
+#ifdef BEZEL_HAS_CLACK_APP
+    bezel_set_window_handler(on_window, NULL);
+#endif
+#ifdef BEZEL_HAS_APP_PLUGIN
+    code = bezel_app_start();
+#endif
+#ifdef BEZEL_HAS_CLACK_APP
+    if (!code) code = bezel_clack_start();
+#endif
+    if (code) fprintf(stderr, "bezel: the app refused to start (%lld)\n", (long long)code);
+    return code && !(code & 255) ? 1 : (int)code; /* never a success to the shell */
+}
+static void on_stop(void) {
+#ifdef BEZEL_HAS_CLACK_APP
+    bezel_clack_stop();
+#endif
+#ifdef BEZEL_HAS_APP_PLUGIN
+    bezel_app_shutdown();
+#endif
+}
 
 /* The parser emits one canonical dotted command per line. Match the whole
  * command, never just its prefix or a colon/dot alias. */
@@ -78,6 +137,53 @@ static bool listed(ClackString list, const char *cmd) {
     }
     return false;
 }
+
+/* What src/desktop.cl calls. A result that starts with '!' is an error, one
+ * that starts with '?' an error with a JSON value. */
+static int64_t run_mode; /* 1 headless, 2 mirror */
+static ClackString taken(char *reply) {
+    ClackString out = clack_str_new();
+    int kind = reply && (*reply == 1 || *reply == 2) ? *reply : 0;
+    if (kind) clack_str_push_char(&out, kind == 1 ? '!' : '?');
+    clack_str_push_cstr(&out, reply ? reply + !!kind : "null");
+    bezel_free(reply);
+    return out;
+}
+ClackString bezel_bridge_window_call(ClackString label, ClackString op, ClackString args) {
+    return taken(bezel_window_call(label.len ? label.data : NULL, op.data, args.data));
+}
+int64_t bezel_bridge_window_options(ClackString json) { return bezel_set_window_options(json.data); }
+int64_t bezel_bridge_emit_event_to(ClackString label, ClackString name, ClackString json) {
+    return bezel_emit_event_to(label.data, name.data, json.data);
+}
+int64_t bezel_bridge_menu_add(ClackString menu, ClackString id, ClackString title, ClackString key) {
+    return bezel_menu_add(menu.data, id.data, title.data, key.len ? key.data : NULL);
+}
+int64_t bezel_bridge_menu_options(ClackString json) {
+    return bezel_set_menu_options(json.len ? json.data : NULL);
+}
+int64_t bezel_bridge_defer(void) { return (int64_t)bezel_ipc_defer(); }
+int64_t bezel_bridge_resolve(int64_t ticket, ClackString json) { return bezel_ipc_resolve((uint64_t)ticket, json.data); }
+int64_t bezel_bridge_reject(int64_t ticket, ClackString why) { return bezel_ipc_reject((uint64_t)ticket, why.data); }
+int64_t bezel_bridge_reject_json(int64_t ticket, ClackString json) { return bezel_ipc_reject_json((uint64_t)ticket, json.data); }
+int64_t bezel_bridge_resolve_bytes(int64_t ticket, ClackString data) {
+    return bezel_ipc_resolve_bytes((uint64_t)ticket, data.data, data.len);
+}
+int64_t bezel_bridge_emit_bytes(ClackString label, ClackString name, ClackString data) {
+    return bezel_emit_bytes(label.len ? label.data : NULL, name.data, data.data, data.len);
+}
+int64_t bezel_bridge_tray(ClackString json) { return bezel_tray_update(json.len ? json.data : NULL); }
+int64_t bezel_bridge_activate(void) { return bezel_app_activate(); }
+int64_t bezel_bridge_hide(void) { return bezel_app_hide(); }
+int64_t bezel_bridge_dock(int64_t visible) { return bezel_set_dock_icon(visible != 0); }
+ClackString bezel_bridge_caller(void) { return str(bezel_ipc_window()); }
+ClackString bezel_bridge_resource(ClackString name) {
+    char *path = clean(name) ? bezel_resource_path(name.data) : NULL;
+    ClackString out = str(path ? path : "");
+    bezel_free(path);
+    return out;
+}
+int64_t bezel_bridge_mode(void) { return run_mode; }
 #endif
 
 static int64_t grants;
@@ -85,7 +191,7 @@ static ClackString app_dir, roots, info;
 void bezel_bridge_set_capabilities(int64_t mask, ClackString dir,
                                    ClackString allowed, ClackString metadata,
                                    ClackString commands) {
-#ifdef BEZEL_HAS_APP_PLUGIN
+#ifdef BEZEL_HAS_APP
     native_commands = clack_str_clone(commands);
 #else
     (void)commands;
@@ -124,18 +230,17 @@ static ClackString mirror_allow; /* native commands the operator calls read-only
 static ClackString mirror_page; /* what the prelude saw: url and viewport */
 
 /* Run options the Clack parser passes on. Returns the number of arguments
- * used, or less than 1 after reporting an unknown option or a bad value. */
+ * used, -1 when `arg` is not a Bezel option, or 0 after reporting a bad value. */
 int64_t bezel_bridge_option(ClackString arg, ClackString value) {
     static const char *const names[] = { "--mirror", "--json", "--width", "--height",
                                          "--hot-css", "--hot-js", "--allow-mirror-read" };
-    const char *a = arg.data, *problem = "unknown option";
+    const char *a = arg.data, *problem = "missing or invalid value";
     int which = 0;
     while (which < 7 && strcmp(a, names[which])) ++which;
     if (which == 0) mirror = true;
     if (which == 1) mirror_json = true;
     if (which < 2) return 1;
-    if (which == 7) goto bad;
-    problem = "missing or invalid value";
+    if (which == 7) return -1;
     if (!value.len || !clean(value)) goto bad;
     if (which < 4) {
         char *end;
@@ -156,6 +261,77 @@ bad:
     return 0;
 }
 
+static ClackString instance_id;
+
+/* The window, menu and permission settings of bezel.toml. `setup` is one
+ * "c<TAB>pattern<TAB>mask", "m<TAB>Menu|id|Title|Accelerator",
+ * "o<TAB>scheme://host" (the page origin) or "d<TAB>0" (no Dock icon) per
+ * line. */
+int64_t bezel_bridge_desktop(ClackString options, ClackString single,
+                             int64_t media, ClackString setup) {
+    if (options.len && bezel_set_window_options(options.data)) {
+#ifdef __APPLE__
+        return 1;
+#else
+        fputs("bezel: extra window options are not supported on this platform\n", stderr);
+#endif
+    }
+    if (single.len) instance_id = clack_str_clone(single);
+    if (media && bezel_set_media_permissions((uint32_t)media))
+        fputs("bezel: media permissions are not supported on this platform\n", stderr);
+    ClackString copy = clack_str_clone(setup);
+    for (char *line = copy.len ? copy.data : NULL; line && *line;) {
+        char *next = strchr(line, '\n'), *part[4] = { NULL, NULL, NULL, NULL };
+        if (next) *next++ = 0;
+        if (line[0] == 'o') {
+            if (bezel_set_page_origin(line + 2)) {
+#ifdef __APPLE__
+                /* Starting elsewhere would hide the user's saved data. */
+                fprintf(stderr, "bezel: %s cannot be the page origin\n", line + 2);
+                return 1;
+#else
+                fputs("bezel: a page origin is not supported on this platform\n", stderr);
+#endif
+            }
+        } else if (line[0] == 'd') {
+            if (bezel_set_dock_icon(0))
+                fputs("bezel: there is no Dock icon to hide on this platform\n", stderr);
+        } else if (line[0] == 'c') {
+            char *mask = strrchr(line + 2, '\t');
+            if (!mask) return 1;
+            *mask++ = 0;
+            if (bezel_set_window_capabilities(line + 2, (uint32_t)strtoul(mask, NULL, 10))) return 1;
+        } else if (line[0] == 'M') {
+            if (bezel_set_menu_options(line + 2)) return 1;
+        } else {
+            char *p = line + 2;
+            for (int i = 0; i < 4 && p; ++i) {
+                part[i] = p;
+                p = i < 3 ? strchr(p, '|') : NULL;
+                if (p) *p++ = 0;
+            }
+            if (!part[2]) return 1;
+            if (bezel_menu_add(part[0], part[1], part[2], part[3] && *part[3] ? part[3] : NULL))
+                fprintf(stderr, "bezel: menu item %s was not added\n", part[1]);
+        }
+        line = next;
+    }
+    clack_str_drop(&copy);
+    return 0;
+}
+
+/* A Clack result as the platform wants it: JSON, or '!' and an error message. */
+static char *answer(const ClackString *result) {
+    char *out;
+    if (result->len && result->data[0] == '?')
+        return bezel_ipc_error_json(result->data + 1);
+    if (!result->len || result->data[0] == '!')
+        return bezel_ipc_error(result->len ? result->data + 1 : "empty IPC result");
+    out = bezel_alloc(result->len + 1);
+    if (out) memcpy(out, result->data, result->len + 1);
+    return out;
+}
+
 extern ClackString bezel_clack_ipc_dispatch(ClackString, ClackString);
 #ifdef BEZEL_UPDATE_NOTICE
 static ClackString member(const char *json, const char *key);
@@ -172,7 +348,7 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
         ClackString name = str(cmd);
         bool permitted = bezel_clack_mirror_gate(name) == 1;
         clack_str_drop(&name);
-#ifdef BEZEL_HAS_APP_PLUGIN
+#ifdef BEZEL_HAS_APP
         if (!strncmp(cmd, "native.", 7) && listed(mirror_allow, cmd)) permitted = true;
 #endif
         if (!permitted) { /* command names are at most 128 safe ASCII bytes */
@@ -187,11 +363,22 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     int update = update_command(cmd);
     if (update) return update > 0 ? NULL : bezel_ipc_error("no update notice to act on");
 #endif
-#ifdef BEZEL_HAS_APP_PLUGIN
     /* The platform has already validated the payload and dispatches built-ins
      * separately. Ungranted native commands fall through to the default deny. */
+#ifdef BEZEL_HAS_APP
     if (!strncmp(cmd, "native.", 7) && listed(native_commands, cmd)) {
-        char *reply = bezel_app_ipc(cmd, payload);
+        char *reply = NULL;
+#ifdef BEZEL_HAS_CLACK_APP
+        ClackString nc = str(cmd), np = str(payload), text = bezel_clack_ipc(nc, np);
+        clack_str_drop(&nc);
+        clack_str_drop(&np);
+        if (text.len) reply = answer(&text);
+        clack_str_drop(&text);
+        if (reply) return reply;
+#endif
+#ifdef BEZEL_HAS_APP_PLUGIN
+        reply = bezel_app_ipc(cmd, payload);
+#endif
         return reply ? reply : bezel_ipc_error("unknown command");
     }
 #endif
@@ -199,13 +386,7 @@ static char *on_ipc(const char *cmd, const char *payload, void *ctx) {
     ClackString result = bezel_clack_ipc_dispatch(c, p);
     clack_str_drop(&c);
     clack_str_drop(&p);
-    char *out;
-    if (!result.len || result.data[0] == '!') {
-        out = bezel_ipc_error(result.len ? result.data + 1 : "empty IPC result");
-    } else {
-        out = bezel_alloc(result.len + 1);
-        if (out) memcpy(out, result.data, result.len + 1);
-    }
+    char *out = answer(&result);
     clack_str_drop(&result);
     return out;
 }
@@ -295,16 +476,61 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
         fputs("bezel: mirror options need --mirror\n", stderr);
         return BEZEL_EXIT_FAILED;
     }
-#ifdef BEZEL_HAS_APP_PLUGIN
-    if (atexit(bezel_app_shutdown)) return BEZEL_EXIT_FAILED;
-#endif
     bezel_set_ipc_handler(on_ipc, NULL);
+    /* Headless and mirror runs never join, or disturb, the user's instance. */
+    if (!mirror && !cfg.headless && instance_id.len) {
+        int first = bezel_single_instance(instance_id.data, 0, NULL);
+        if (!first) return BEZEL_EXIT_OK;
+#ifdef __APPLE__
+        if (first < 0) { /* two copies may damage the data of an app that asked for one */
+            fputs("bezel: cannot tell whether the app is already running\n", stderr);
+            return BEZEL_EXIT_FAILED;
+        }
+#endif
+    }
+#ifdef BEZEL_HAS_APP
+    run_mode = mirror ? 2 : cfg.headless;
+    if (atexit(on_stop)) return BEZEL_EXIT_FAILED;
+    bezel_set_start_handler(on_start, NULL);
+#endif
     if (mirror) return mirror_run(&cfg, eval, shot, timeout);
 #ifdef BEZEL_UPDATE_NOTICE
     if (!cfg.headless) update_start();
 #endif
     return bezel_run(&cfg, NULL, eval.len ? eval.data : NULL,
                      shot.len ? shot.data : NULL, (int)timeout);
+}
+
+/* Where an app in a bundle keeps its fs_roots: started from the Finder it has
+ * "/" as its working directory. Makes the folders, unless `look` is 1. "" when
+ * this is no bundle. */
+ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
+#ifdef __APPLE__
+    char id[256], path[PATH_MAX];
+    CFStringRef name = CFBundleGetIdentifier(CFBundleGetMainBundle());
+    const char *home = getenv("HOME");
+    char exe[PATH_MAX];
+    uint32_t size = sizeof exe;
+    if (!name || !home || *home != '/' || _NSGetExecutablePath(exe, &size) || !strstr(exe, ".app/Contents/MacOS/") ||
+        !CFStringGetCString(name, id, sizeof id, kCFStringEncodingUTF8) || strchr(id, '/')) return clack_str_new();
+    int n = snprintf(path, sizeof path, "%s/Library/Application Support/%s", home, id);
+    if (n < 0 || (size_t)n >= sizeof path) return clack_str_new();
+    if (look) return access(path, F_OK) == 0 ? str(path) : clack_str_new();
+    ClackString error = clack_str_new();
+    if (mkdir(path, 0700) && errno != EEXIST) fprintf(stderr, "bezel: cannot create %s\n", path);
+    for (const char *line = allowed.data, *end; line && (end = strchr(line, '\n')); line = end + 1) {
+        ClackString folder = str(path);
+        clack_str_push_char(&folder, '/');
+        for (const char *c = line; c < end; ++c) clack_str_push_char(&folder, *c);
+        if (!clack_fs_create_dir_all(folder, &error)) fprintf(stderr, "bezel: cannot create %s\n", folder.data);
+        clack_str_drop(&folder);
+    }
+    clack_str_drop(&error);
+    return str(path);
+#else
+    (void)allowed; (void)look;
+    return clack_str_new();
+#endif
 }
 
 /* Reject symlinks before walking web/ or loading a config. */
@@ -610,14 +836,61 @@ ClackString bezel_plain(ClackString s, int64_t limit) {
     return out;
 }
 
-/* Generate numeric literals only: no app-controlled strings enter C syntax. */
+/* 1 for a Mach-O program, 2 for one that is loaded into another (a library or
+ * plug-in), 0 for anything else, object files included. */
+int64_t bezel_program_kind(ClackString path) {
+#ifdef __APPLE__
+    uint32_t head[4] = {0};
+    int fd = clean(path) ? open(path.data, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1;
+    ssize_t n = fd < 0 ? 0 : pread(fd, head, sizeof head, 0);
+    uint32_t arches = OSSwapBigToHostInt32(head[1]), type;
+    /* Java classes start with the same number, then a version above 40. */
+    if (n == sizeof head && (OSSwapBigToHostInt32(head[0]) == FAT_MAGIC || OSSwapBigToHostInt32(head[0]) == FAT_MAGIC_64) && arches && arches < 40) {
+        bool wide = OSSwapBigToHostInt32(head[0]) == FAT_MAGIC_64;
+        struct fat_arch a;
+        struct fat_arch_64 b;
+        off_t at = 0;
+        if (wide && pread(fd, &b, sizeof b, 8) == sizeof b) at = (off_t)OSSwapBigToHostInt64(b.offset);
+        if (!wide && pread(fd, &a, sizeof a, 8) == sizeof a) at = OSSwapBigToHostInt32(a.offset);
+        n = at ? pread(fd, head, sizeof head, at) : 0;
+    }
+    if (fd >= 0) close(fd);
+    if (n != sizeof head || (head[0] != MH_MAGIC_64 && head[0] != MH_MAGIC)) return 0;
+    type = head[3];
+    return type == MH_EXECUTE ? 1 : type == MH_DYLIB || type == MH_BUNDLE || type == MH_DYLINKER ? 2 : 0;
+#else
+    (void)path;
+    return 0;
+#endif
+}
+
+/* Bytes as C. Compilers read a string literal in a fraction of the time and
+ * memory that a list of numbers takes, which matters for a large frontend. All
+ * but plain ASCII goes in as three octal digits, so nothing in an app's files
+ * can end the literal. MSVC has a low limit on literals and gets numbers. */
 static void array(FILE *f, const char *name, ClackString data) {
+#ifndef _WIN32
+    static const char digits[] = "01234567";
+    fprintf(f, "static const unsigned char %s[] =\n\"", name);
+    for (size_t i = 0; i < data.len; ++i) {
+        unsigned char c = (unsigned char)data.data[i];
+        if (i && !(i % 1024)) fputs("\"\n\"", f);
+        if (c >= ' ' && c < 127 && c != '"' && c != '\\' && c != '?') {
+            putc(c, f);
+        } else {
+            char escape[5] = { '\\', digits[c >> 6], digits[c >> 3 & 7], digits[c & 7], 0 };
+            fputs(escape, f);
+        }
+    }
+    fputs("\";\n", f);
+#else
     fprintf(f, "static const unsigned char %s[] = {", name);
     for (size_t i = 0; i < data.len; ++i) {
         if (!(i % 32)) fputc('\n', f);
         fprintf(f, "%u,", (unsigned char)data.data[i]);
     }
     fputs("0};\n", f);
+#endif
 }
 int64_t bezel_write_bundle(ClackString dst, ClackString config, ClackString manifest) {
     FILE *f = fopen(dst.data, "wb");
@@ -641,4 +914,8 @@ int64_t bezel_write_bundle(ClackString dst, ClackString config, ClackString mani
     int bad = ferror(f);
     return fclose(f) || bad ? -1 : 0;
 }
+#endif
+
+#ifdef __APPLE__
+#pragma clang attribute pop
 #endif

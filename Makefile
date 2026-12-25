@@ -14,7 +14,7 @@ install: all
 	mkdir -p $(PREFIX)/bin $(PREFIX)/share/bezel/platform/macos $(PREFIX)/share/bezel/platform/linux $(PREFIX)/share/bezel/platform/windows $(PREFIX)/share/bezel/runtime $(PREFIX)/share/bezel/src
 	cp build/bezel $(PREFIX)/bin/bezel
 	cp clack.toml $(PREFIX)/share/bezel/clack.toml
-	cp src/main.cl $(PREFIX)/share/bezel/src/main.cl
+	cp src/main.cl src/desktop.cl $(PREFIX)/share/bezel/src/
 	cp runtime/bezel.js $(PREFIX)/share/bezel/runtime/bezel.js
 	cp platform/bezel_platform.h platform/bezel_update.h platform/bezel_clack_bridge.c $(PREFIX)/share/bezel/platform/
 	cp platform/macos/bezel_macos.m $(PREFIX)/share/bezel/platform/macos/

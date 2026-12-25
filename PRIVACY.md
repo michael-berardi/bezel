@@ -42,6 +42,10 @@ browser would:
 - Windows: `%LOCALAPPDATA%\<exe name>\WebView2`, or `WebView2-headless` for
   headless runs.
 
+On macOS, an app with `single_instance` keeps an empty lock file and a socket in
+the user's private cache directory, and an app bundle keeps its `fs_roots` in
+`~/Library/Application Support/<identifier>`.
+
 ## Third-party components
 
 The web view is a system component (WKWebView, WebKitGTK or the Microsoft Edge

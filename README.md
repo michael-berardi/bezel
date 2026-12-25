@@ -48,6 +48,7 @@ The first command makes a folder with a web page and a settings file. The second
 
 - **You decide what a page can do.** Bezel's commands for files, the clipboard and dialogs are off until you list them in the settings file. [Permissions](docs/guide.md#example-bezeltoml)
 - **Keeps everything inside.** Your page is stored in the program itself. Bezel opens no local web server.
+- **Makes a real Mac app.** A few lines in the settings file give you a signed `.app` with your icon and files. [Mac app bundles](docs/bundle.md)
 - **Runs without a window.** Scripts and coding agents can open the app in the background, run a line of JavaScript and save a screenshot.
 - **Can tell your users about a new version.** Two lines in the settings file add a daily check and a line with a link to the release. [Update notice](docs/updates.md#a-notice-in-your-app)
 - **Has a safe copy for testing.** The mirror is a hidden copy of your app that blocks commands that change files or the clipboard. Try new styles or code there first. [Mirror](docs/guide.md#mirror-a-disposable-effect-denied-twin)

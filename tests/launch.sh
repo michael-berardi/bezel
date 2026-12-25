@@ -22,6 +22,21 @@ for mode in unknown vibrancy frameless transparent; do
 done
 BEZEL_PROBE_NO_PAGE=1 "$tmp/probe" 1800 "$tmp/shim.dylib" "$tmp/host" stuck >"$tmp/stuck.json"
 BEZEL_PROBE_NO_PAGE=1 "$tmp/probe" 2500 "$tmp/shim.dylib" "$tmp/host" failed >"$tmp/failed.json"
+BEZEL_TEST_REPORT="$tmp/report" "$tmp/probe" 6000 "$tmp/shim.dylib" "$tmp/host" desktop >"$tmp/desktop.json" 2>"$tmp/log" || { cat "$tmp/log"; exit 1; }
+[[ $(cat "$tmp/report" 2>/dev/null) == '[true,true,true,true,true,true,true]' ]] || { cat "$tmp/log" "$tmp/desktop.json" "$tmp/report"; echo 'FAIL: windowed desktop features'; exit 1; }
+echo 'PASS launch: overlay title bar, a window from the start handler, another from the page, maximize and close, a level, the exact middle and no border, none of it on screen'
+rm -f "$tmp/report"
+BEZEL_TEST_REPORT="$tmp/report" "$tmp/probe" 6000 "$tmp/shim.dylib" "$tmp/host" buttons >"$tmp/buttons.json" 2>"$tmp/log" || { cat "$tmp/log"; exit 1; }
+[[ $(cat "$tmp/report" 2>/dev/null) == '[true,true,true,true,true,true]' ]] || { cat "$tmp/log" "$tmp/buttons.json" "$tmp/report"; echo 'FAIL: window button position'; exit 1; }
+echo 'PASS launch: the window buttons stay where they were put through resize, title, theme, material, focus and show'
+rm -f "$tmp/report"
+BEZEL_TEST_REPORT="$tmp/report" "$tmp/probe" 6000 "$tmp/shim.dylib" "$tmp/host" nodock >"$tmp/nodock.json" 2>"$tmp/log" || { cat "$tmp/log"; exit 1; }
+[[ $(cat "$tmp/report" 2>/dev/null) == 1 ]] || { cat "$tmp/log" "$tmp/report"; echo "FAIL: start hook dock_icon(0) left policy $(cat "$tmp/report" 2>/dev/null)"; exit 1; }
+echo 'PASS launch: bezel_set_dock_icon(0) in the start hook hides the Dock icon'
+rm -f "$tmp/report"
+BEZEL_TEST_REPORT="$tmp/report" "$tmp/probe" 6000 "$tmp/shim.dylib" "$tmp/host" vibrancy_overlay >"$tmp/vo.json" 2>"$tmp/log" || { cat "$tmp/log"; exit 1; }
+[[ $(cat "$tmp/report" 2>/dev/null) == '[600,400,400]' ]] || { cat "$tmp/log" "$tmp/report"; echo "FAIL: vibrancy+overlay size $(cat "$tmp/report" 2>/dev/null)"; exit 1; }
+echo 'PASS launch: vibrancy with overlay title bar keeps the configured height'
 # An app macOS would not load the shim into must not be started at all.
 if "$tmp/probe" 0 "$tmp/shim.dylib" /System/Applications/Calculator.app/Contents/MacOS/Calculator 2>"$tmp/log"; then
     echo 'FAIL: the probe started an app it could not hide' >&2; exit 1

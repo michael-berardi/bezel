@@ -47,6 +47,19 @@ headless still needs a display server (`xvfb-run` works).
 
 ## Things that surprise people
 
+- `tests/desktop_macos.m` drives the desktop features headless and includes the
+  backend to play AppKit's part. Its page script is `tests/desktop_api.inc`.
+  Code that shows, focuses or moves a window in front must check `_headless`.
+- `src/build.cl`, `src/bundle.cl` and `src/update.cl` are only in the `bezel`
+  command: `bezel build` stages empty ones, so a function that main.cl calls in
+  one of them also needs a line in the stub in `src/build.cl`. `src/desktop.cl` is
+  only in apps with `clack_sources`.
+- `platform/` is compiled for size (`minsize`), and a release build without native
+  code of its own gets `-Oz`. Never let that reach an app's own sources.
+- `tests/bundle.sh` signs ad hoc. Never use a real identity in a test: it can
+  open a keychain window.
+- After the run loop has ended, a call from another thread to the main thread
+  must fail, not wait (`BZOnMainSync`).
 - Built-in page commands are denied until native code calls
   `bezel_set_capabilities`. `bezel.clipboard.read()` rejecting with
   "capability denied" is working as designed.

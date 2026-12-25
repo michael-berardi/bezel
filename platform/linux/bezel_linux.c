@@ -21,7 +21,13 @@
  * foreign frames, unless you trust what you embed).
  *
  * Launch gap: the window waits for the page. Only macOS shows it sooner, in the
- * page's background colour (bezel__page_background).
+ * page's background colour (bezel__page_background). Not supported here: more
+ * than one window, extra window options, window operations and events, menus,
+ * file drops, single
+ * instance, restart, media permissions, resource paths, folder or multiple
+ * selection, a dialog's starting folder, a page origin other than bezel://app,
+ * raw bytes, a tray menu or icon, activation and running without a Dock entry
+ * (see docs/desktop.md).
  *
  * Mirror mode uses the headless path (ephemeral web context, offscreen
  * window) and the shared code in bezel_platform.h. Not yet run on Linux.
@@ -31,6 +37,7 @@
 #include <webkit2/webkit2.h>
 
 #define BEZEL_PLATFORM_IMPLEMENTATION
+#define BEZEL__SINGLE_WINDOW
 #include "bezel_platform.h"
 
 static struct {
@@ -92,9 +99,20 @@ static void bz_open_external(const char *uri)
 {
     if (bezel__g.headless || !uri) return;
     if (g_str_has_prefix(uri, "https://") || g_str_has_prefix(uri, "http://") ||
-        g_str_has_prefix(uri, "mailto:"))
+        g_str_has_prefix(uri, "mailto:") || g_str_has_prefix(uri, "tel:"))
         gtk_show_uri_on_window(GTK_WINDOW(bz.window), uri, GDK_CURRENT_TIME,
                                NULL);
+}
+
+int bezel_open_url(const char *url)
+{
+    if (!url || (!g_str_has_prefix(url, "https://") &&
+                 !g_str_has_prefix(url, "http://") &&
+                 !g_str_has_prefix(url, "mailto:") &&
+                 !g_str_has_prefix(url, "tel:")))
+        return -1;
+    bz_open_external(url);
+    return 0;
 }
 
 /* ---- bezel://app assets ------------------------------------------------ */
@@ -135,7 +153,7 @@ static void bz_on_scheme(WebKitURISchemeRequest *request, gpointer data)
         soup_message_headers_append(headers, "Cache-Control", "no-store");
         soup_message_headers_append(headers, "X-Content-Type-Options",
                                     "nosniff");
-        if (asset->is_html && *bezel__csp())
+        if (*bezel__csp())
             soup_message_headers_append(headers, "Content-Security-Policy",
                                         bezel__csp());
         webkit_uri_scheme_response_set_status(response, 200, NULL);
@@ -573,8 +591,11 @@ int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
 
     bezel__g.headless = cfg->headless != 0;
     bezel__g.diag = cfg->headless || cfg->devtools;
+    bezel__g.eval_window = bezel__eval_window;
     bezel__g.eval_sink = NULL;
     bezel__g.eval_token[0] = 0;
+    code = bezel__start_app();
+    if (code) return code;
     bz.entry = g_strdup(bezel__set_entry(entry_url));
     bz.eval_js = startup_eval_js && *startup_eval_js
         ? g_strdup(startup_eval_js) : NULL;

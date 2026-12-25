@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.5.0'
-grep -qx '#define BEZEL_VERSION "0.5.0"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.6.0'
+grep -qx '#define BEZEL_VERSION "0.6.0"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.5.0' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.6.0' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -201,10 +201,14 @@ for built in "$B" "$bin"; do
     strip "$tmp/stripped"
     size=$(wc -c <"$tmp/stripped" | tr -d ' ')
     echo "  stripped $(basename "$built"): $size bytes"
-    # Built apps: 310 KiB. Before the mirror, v0.3.0 stripped to about 255 KiB on
-    # macOS arm64. The bezel command also has the updater: 420 KiB.
-    limit=317440
-    [[ $built != "$B" ]] || limit=430080
+    # Built apps: 256 KiB on macOS arm64 (249 now). They are compiled for size and
+    # leave out a tray they never use. The bezel command also has the updater and
+    # the bundler, and it checks the signature of what it
+    # downloaded: 473 KiB. (The file grows by 16 KiB at a time; it was 40 bytes
+    # below a step when `center` and `level` added 662.) An app: 304 KiB; 0.4.9 made
+    # one of 317 KB. 14 KB of it is the table that reads decimal numbers exactly.
+    limit=311296
+    [[ $built != "$B" ]] || limit=484352
     [[ $(uname -s) != Darwin || $size -le $limit ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'
@@ -287,6 +291,11 @@ C
     ./linked build -o linked-bin app >/dev/null
 )
 echo 'PASS installed bezel builds from any directory, by name and through a symlink'
+cc -g -O1 -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Iplatform -o "$tmp/single_window" tests/single_window.c
+"$tmp/single_window"
 ./tests/launch.sh
+./tests/origin.sh
+./tests/desktop.sh
+./tests/bundle.sh
 ./tests/update.sh
 echo '100% PASS'

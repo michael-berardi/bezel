@@ -28,6 +28,7 @@ sums() { (cd "$tmp/release/v$1" && shasum -a 256 "bezel-$1-macos-arm64.tar.gz" >
 release() {
     mkdir -p "$tmp/release/v$1"
     "$CLACK" build --release -o "$tmp/src/bezel" "$tmp/src"
+    codesign --force --sign - --identifier bezel "$tmp/src/bezel" 2>/dev/null
     tar czf "$tmp/release/v$1/bezel-$1-macos-arm64.tar.gz" -C "$tmp/src" .
     sums "$1"
 }
@@ -40,7 +41,7 @@ answer() { printf '%s' "$1" >"$tmp/api.json"; }
 new='{"tag_name":"v9.9.9","draft":false,"prerelease":false,"body":"## Notes\n\nFaster \u001b[31mred\u001b[0m builds"}'
 answer "$new"
 
-export HOME="$tmp/home" BEZEL_UPDATE_API="file://$tmp/api.json" BEZEL_RELEASE_BASE="file://$tmp/release"
+export HOME="$tmp/home" BEZEL_UPDATE_API="file://$tmp/api.json" BEZEL_RELEASE_BASE="file://$tmp/release" BEZEL_UPDATE_REQUIREMENT='identifier "bezel"'
 unset XDG_CACHE_HOME XDG_CONFIG_HOME BEZEL_HOME CI BEZEL_NO_UPDATE_CHECK CLAUDECODE CODEX_SANDBOX GEMINI_CLI AI_AGENT
 cache="$HOME/Library/Caches/bezel/update.json"
 config="$HOME/.config/bezel/settings.json"
@@ -197,7 +198,22 @@ mv "$tmp/release/v9.9.9/bezel-9.9.9-macos-arm64.tar.gz" "$tmp/good.tar.gz"
 bad() { rm -rf "$tmp/bad"; mkdir "$tmp/bad"; tar xzf "$tmp/good.tar.gz" -C "$tmp/bad"; (cd "$tmp/bad" && eval "$1"); tar czf "$tmp/release/v9.9.9/bezel-9.9.9-macos-arm64.tar.gz" -C "$tmp/bad" .; sums 9.9.9; }
 bad 'ln -s /etc/hosts platform/link'; broken 'cannot unpack'
 bad 'rm -r runtime'; broken 'no runtime in'
-bad 'printf "#!/bin/sh\necho bezel 9.9.9; exit 1\n" >bezel'; broken 'does not run here'
+cp "$tmp/good.tar.gz" "$tmp/release/v9.9.9/bezel-9.9.9-macos-arm64.tar.gz"; sums 9.9.9
+# Default macOS Developer ID + team check refuses an ad-hoc binary before running it.
+saved_req=$BEZEL_UPDATE_REQUIREMENT; unset BEZEL_UPDATE_REQUIREMENT
+broken 'code signature check failed'
+export BEZEL_UPDATE_REQUIREMENT=$saved_req
+# Unsigned script must be rejected before execution.
+bad "printf '#!/bin/sh\ntouch "$tmp/ran"\necho bezel 9.9.9\n' >bezel; chmod +x bezel"; broken 'code signature check failed'
+[[ ! -e "$tmp/ran" ]] || fail 'updater executed an unsigned binary'
+# Wrong signing identifier and tampered signed binary must be rejected.
+bad 'codesign --force --sign - --identifier wrong bezel 2>/dev/null'; broken 'code signature check failed'
+bad 'printf x >>bezel'; broken 'code signature check failed'
+# Signed binary that exits non-zero fails the run check after passing signature verification.
+printf 'int main(void){return 1;}\n' >"$tmp/fail.c"
+clang -o "$tmp/fail_bin" "$tmp/fail.c"
+codesign --force --sign - --identifier bezel "$tmp/fail_bin" 2>/dev/null
+bad "cp '$tmp/fail_bin' bezel"; broken 'does not run here'
 mv "$tmp/good.tar.gz" "$tmp/release/v9.9.9/bezel-9.9.9-macos-arm64.tar.gz"; sums 9.9.9
 printf '#!/bin/sh\n[ "$1" = --version ] && { echo "clack 0.0.1"; exit 0; }\nstat -f %%Lp "%s" >"%s"\nexit 1\n' "$P/share/bezel.update" "$tmp/mode" >"$tmp/old-clack"; chmod +x "$tmp/old-clack"
 good=$CLACK; export CLACK="$tmp/old-clack"; broken 'cannot build an app with your Clack 0.0.1; update Clack first'; export CLACK=$good

@@ -22,10 +22,13 @@
  *               same C runtime) and are released by the platform layer.
  *   Assets      Served from memory at bezel://app/<path>. There is no HTTP
  *               server and no TCP port.
+ *   Desktop     Several windows, window control, events per window, menus,
+ *               file drops, single instance, restart and resource paths are
+ *               implemented on macOS. Elsewhere they return -1 or a "not supported" error.
  *   Security    Page JavaScript reaches native code only through the IPC
  *               bridge, only from the main frame, and only from a trusted
- *               origin (bezel://app, plus the origin of a non-default
- *               entry_url). Built-in commands are denied until granted with
+ *               origin (bezel://app or the app's page origin, plus that of
+ *               a non-default entry_url). Built-in commands are denied until granted with
  *               bezel_set_capabilities().
  */
 #ifndef BEZEL_PLATFORM_H
@@ -38,7 +41,7 @@
 extern "C" {
 #endif
 
-#define BEZEL_VERSION "0.5.0"
+#define BEZEL_VERSION "0.6.0"
 #define BEZEL_ABI_VERSION 1
 
 #ifndef BEZEL_API
@@ -81,11 +84,19 @@ BEZEL_API void bezel_free(void *ptr);
 BEZEL_API int bezel_register_asset(const char *path, const uint8_t *bytes,
                                    size_t len, const char *mime);
 
-/* Content-Security-Policy sent with every HTML asset. The default allows only
+/* Content-Security-Policy sent with every asset. The default allows only
  * bezel://app content plus inline script/style and blocks remote network
  * loads. Pass a policy string to replace it, "" to send no policy, or NULL to
  * restore the default. Returns 0, or -1 on no memory. */
 BEZEL_API int bezel_set_csp(const char *csp);
+
+/* The address the app's pages and files have, "scheme://host" (macOS). The
+ * default is bezel://app. The page's saved data (localStorage, IndexedDB) is
+ * kept per bundle id and per this address, so an app that moved from another
+ * shell sets the address it had there, for example tauri://localhost. Call it
+ * before bezel_run; NULL restores the default. Returns 0, or -1 for an address
+ * a browser owns (http, file ...), a malformed one, or where unsupported. */
+BEZEL_API int bezel_set_page_origin(const char *origin);
 
 /* ---- IPC --------------------------------------------------------------- */
 
@@ -103,15 +114,71 @@ BEZEL_API void bezel_set_ipc_handler(BezelIpcHandler handler, void *ctx);
  * `new Error(message)`. */
 BEZEL_API char *bezel_ipc_error(const char *message);
 
+/* Rejects the Promise with the value of this JSON text, an object for example,
+ * in place of an Error. */
+BEZEL_API char *bezel_ipc_error_json(const char *json);
+
 /* Built-in commands page JavaScript may use. Default: none. Native code can
  * always call the C functions below; this mask only gates the JS side. */
 #define BEZEL_CAP_WINDOW          (1u << 0) /* bezel.window.setTitle */
 #define BEZEL_CAP_CLIPBOARD_READ  (1u << 1) /* bezel.clipboard.read */
 #define BEZEL_CAP_CLIPBOARD_WRITE (1u << 2) /* bezel.clipboard.write */
 #define BEZEL_CAP_DIALOG          (1u << 3) /* bezel.dialog.openFile/saveFile */
-#define BEZEL_CAP_ALL             0x0000000Fu
+/* Bits 4-15 are left to the host program. */
+#define BEZEL_CAP_WINDOW_CONTROL  (1u << 16) /* bezel.window.* on its own window */
+#define BEZEL_CAP_WINDOWS         (1u << 17) /* open windows, act on other ones */
+#define BEZEL_CAP_EVENTS          (1u << 18) /* bezel.events.emit */
+#define BEZEL_CAP_OPENER          (1u << 19) /* bezel.opener.openUrl */
+#define BEZEL_CAP_RESTART         (1u << 20) /* bezel.app.restart */
+#define BEZEL_CAP_IPC             (1u << 21) /* non-main windows: app commands */
+#define BEZEL_CAP_DIALOG_OPEN     (1u << 22) /* bezel.dialog.openFile */
+#define BEZEL_CAP_CLOSE_GUARD     (1u << 23) /* bezel.window.setCloseGuard */
+#define BEZEL_CAP_ALL             0x00FF000Fu
 
 BEZEL_API void bezel_set_capabilities(uint32_t caps);
+
+/* Capabilities of the windows whose label matches `pattern` (a label, or a
+ * prefix followed by '*'). "main" is the same as bezel_set_capabilities. A
+ * window that matches nothing gets none, and without BEZEL_CAP_IPC cannot
+ * call the IPC handler either. The last matching pattern wins. Returns 0, or
+ * -1 for a bad pattern or a full table (32). */
+BEZEL_API int bezel_set_window_capabilities(const char *pattern, uint32_t caps);
+
+/* ---- Startup ------------------------------------------------------------ */
+
+/* Runs once inside bezel_run, on the main thread, before the main window opens
+ * and before any page can make a call. It may set window options and handlers,
+ * start threads and open windows ("open" with bezel_window_call); the main
+ * window comes up after it, in front. Return 0 to go on. Any other value stops
+ * the launch with nothing shown, and bezel_run returns it. The window waits for
+ * this handler, so leave slow work to a thread. */
+typedef int (*BezelStartHandler)(void *ctx);
+BEZEL_API void bezel_set_start_handler(BezelStartHandler handler, void *ctx);
+
+/* The path of a file in the app bundle's Resources folder, or, without a
+ * bundle, next to the executable. NULL when there is none, for ".." in `name`,
+ * or where unsupported (Linux, Windows). */
+BEZEL_API char *bezel_resource_path(const char *name);
+
+/* ---- Calls answered later ---------------------------------------------- */
+
+/* Inside an IPC handler: answer this call later. Returns a ticket, or 0 if
+ * the page expects no reply. The handler's own return value is then ignored.
+ * Answer the ticket once with one of the next two, from any thread. An answer
+ * for a window that has closed or reloaded is dropped. */
+BEZEL_API uint64_t bezel_ipc_defer(void);
+BEZEL_API int bezel_ipc_resolve(uint64_t ticket, const char *json);
+BEZEL_API int bezel_ipc_reject(uint64_t ticket, const char *message);
+BEZEL_API int bezel_ipc_reject_json(uint64_t ticket, const char *json);
+
+/* Answers a deferred call with raw bytes: the page gets an ArrayBuffer. The
+ * bytes are copied. Where unsupported (Linux, Windows) the call is rejected
+ * and -1 returned. */
+BEZEL_API int bezel_ipc_resolve_bytes(uint64_t ticket, const void *bytes,
+                                      size_t len);
+
+/* Inside an IPC handler: the label of the window that made the call. */
+BEZEL_API const char *bezel_ipc_window(void);
 
 /* Mirror mode, for a disposable twin of the app. Call before bezel_run and
  * run headless. Every bezel.* page command then goes to the IPC handler
@@ -134,6 +201,78 @@ BEZEL_API int bezel_eval_js(const char *js);
 BEZEL_API int bezel_plugin_emit_event(const char *name, const char *json);
 BEZEL_API int bezel_emit_event(const char *name, const char *json);
 
+/* As bezel_emit_event, to the one window with this label. */
+BEZEL_API int bezel_emit_event_to(const char *label, const char *name,
+                                  const char *json);
+
+/* As bezel_emit_event, with raw bytes: listeners get an ArrayBuffer. `label`
+ * NULL means every window. Events keep their order. Any thread (macOS). */
+BEZEL_API int bezel_emit_bytes(const char *label, const char *name,
+                               const void *bytes, size_t len);
+
+/* ---- Windows (macOS) --------------------------------------------------- */
+
+/* Options of the main window beyond BezelWindowConfig, as a JSON object. Call
+ * before bezel_run; NULL clears. The keys are those of the "open" operation,
+ * listed in docs/desktop.md. Returns 0, or -1 for bad JSON. */
+BEZEL_API int bezel_set_window_options(const char *json);
+
+/* One window operation: "open", "state", "show", "setSize" and so on (see
+ * docs/desktop.md). `label` NULL means "main". Returns bezel_alloc'd JSON,
+ * NULL for none, or a bezel_ipc_error (its first byte is 1). */
+BEZEL_API char *bezel_window_call(const char *label, const char *op,
+                                  const char *args_json);
+
+/* What happens to windows. `event` is "focus", "blur", "move", "resize",
+ * "theme", "close-requested", "closed", "drag-enter", "drag-over", "drag-leave", "drop",
+ * "menu", "second-instance", "quit-requested", "web-process-gone", "reopen"
+ * (a click on the Dock icon; {"visible":bool}) or "tray-click"
+ * ({"button":"left"|"right"}). Return nonzero to refuse "close-requested" or
+ * "quit-requested", or to handle "reopen" yourself. Main thread. */
+typedef int (*BezelWindowHandler)(const char *label, const char *event,
+                                  const char *json, void *ctx);
+BEZEL_API void bezel_set_window_handler(BezelWindowHandler handler, void *ctx);
+
+/* Adds an item to the menu titled `menu` (created when there is none; "App"
+ * is the application menu). `accelerator` is like "CmdOrCtrl+Shift+T", or
+ * NULL. Choosing it sends "menu" with {"id":...}. Returns 0 or -1. */
+BEZEL_API int bezel_menu_add(const char *menu, const char *id,
+                             const char *title, const char *accelerator);
+
+/* Options for the application menu bar (macOS), as a JSON object; NULL clears.
+ * Keys: "windowClose" (bool, default true; false omits Window -> Close) and
+ * "order" (array of menu titles after the application menu). Returns 0 or -1. */
+BEZEL_API int bezel_set_menu_options(const char *json);
+
+/* ---- Application (macOS) ----------------------------------------------- */
+
+/* Call before bezel_run. Returns 1 when this is the only instance for this
+ * user and `app_id`, 0 when another one is running and has been sent this
+ * one's arguments (exit now), -1 on failure or where unsupported. With
+ * `argv` NULL the process's own arguments are sent. The running instance
+ * gets "second-instance" with {"args":[...],"cwd":"..."}. */
+BEZEL_API int bezel_single_instance(const char *app_id, int argc,
+                                    const char *const *argv);
+
+/* Ends bezel_run and starts this executable again, with the same arguments,
+ * once this process has exited. Use it after an update replaced the file. */
+BEZEL_API int bezel_restart(void);
+
+/* Brings the app in front of the others, or hides it with all its windows.
+ * Returns 0, or -1 where unsupported. */
+BEZEL_API int bezel_app_activate(void);
+BEZEL_API int bezel_app_hide(void);
+
+/* 0 runs the app without a Dock icon and menu bar, 1 (the default) with them.
+ * Before bezel_run or while it runs. Returns 0, or -1 where unsupported. */
+BEZEL_API int bezel_set_dock_icon(int visible);
+
+/* What the page may ask the user for. Default: nothing, so getUserMedia is
+ * refused without a prompt. */
+#define BEZEL_MEDIA_CAMERA     (1u << 0)
+#define BEZEL_MEDIA_MICROPHONE (1u << 1)
+BEZEL_API int bezel_set_media_permissions(uint32_t mask);
+
 /* ---- Native OS primitives ---------------------------------------------- */
 
 /* Modal file pickers. `extensions_csv` filters by extension ("png,jpg");
@@ -144,6 +283,19 @@ BEZEL_API char *bezel_dialog_open_file(const char *title,
 BEZEL_API char *bezel_dialog_save_file(const char *title,
                                        const char *default_name);
 
+/* macOS: {"title","extensions","directory":bool,"multiple":bool,
+ * "defaultPath"}. Returns a JSON path, a JSON array of paths with "multiple",
+ * or NULL. "defaultPath" is where the dialog starts. */
+BEZEL_API char *bezel_dialog_open(const char *options_json);
+
+/* macOS: {"title","defaultName","defaultPath"}. A "defaultPath" that is not a
+ * folder also names the file. Returns a JSON path or NULL. */
+BEZEL_API char *bezel_dialog_save(const char *options_json);
+
+/* Opens an http, https, mailto or tel link outside the app. Returns 0, or -1 for
+ * any other link. Headless mode validates and opens nothing. */
+BEZEL_API int bezel_open_url(const char *url);
+
 /* Plain-text clipboard. get returns NULL when the clipboard has no text. */
 BEZEL_API char *bezel_clipboard_get(void);
 BEZEL_API int bezel_clipboard_set(const char *text);
@@ -151,6 +303,18 @@ BEZEL_API int bezel_clipboard_set(const char *text);
 /* Menu-bar / system tray item. Both NULL removes it. A no-op in headless
  * mode. May be called before bezel_run. Returns 0, or -1 if unsupported. */
 BEZEL_API int bezel_tray_set(const char *title, const char *tooltip);
+
+/* The tray item in full (macOS). A JSON object; a key that is left out keeps
+ * its value, null clears it, and NULL for `json` removes the item:
+ *   "icon"      a bundled resource, an embedded asset or an absolute path
+ *   "template"  true: the icon follows the menu bar's colour (default false)
+ *   "title", "tooltip"
+ *   "menu"      [{"id","title","enabled","checked","accelerator","items"},
+ *                {"separator":true}]; without one ever set: Show Window, Quit
+ *   "menuOnLeftClick"  default true
+ * A choice sends "menu" with {"id":...,"tray":true}, a click "tray-click".
+ * Any thread. Returns 0, or -1 for bad input or where unsupported. */
+BEZEL_API int bezel_tray_update(const char *json);
 
 BEZEL_API int bezel_window_set_title(const char *title);
 
@@ -209,10 +373,11 @@ BEZEL_API void bezel_quit(int exit_code);
 #endif
 
 #define BEZEL__PATH_MAX 1024
-#define BEZEL__ENTRY_DEFAULT "bezel://app/index.html"
-#define BEZEL__CSP_DEFAULT                                                    \
-    "default-src 'self' bezel: data: blob: 'unsafe-inline' "                  \
-    "'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'"
+#define BEZEL__ORIGIN_DEFAULT "bezel://app"
+/* From here on, results and events go to the page as a request to the app's
+ * own address, not inside a script, where the backend can do that. In a fast row
+ * of calls, scripts of 100 KB and more pile up in WebKit by the hundred MB. */
+#define BEZEL__LARGE (64u << 10)
 
 /* BEGIN runtime/bezel.js - byte-for-byte copy; see CONTRIBUTING.md to
  * regenerate after editing runtime/bezel.js. */
@@ -220,17 +385,21 @@ static const char bezel__runtime_js[] =
     "/*! Bezel bridge 0.1.0 | Apache-2.0 | paretocybernetics.com */\n"
     "(function(w){'use strict';\n"
     "if(w.bezel)return;\n"
-    "var n=0,p={},l={},F=Object.freeze;\n"
+    "var n=Math.floor(Math.random()*1e9)*1000,p={},l={},F=Object.freeze,f=w.fetch,Q,N=0;\n"
     "function send(s){var h=w.webkit&&w.webkit.messageHandlers&&w.webkit.messageHandlers.bezel,c=w.chrome&&w.chrome.webview;\n"
     "if(h)h.postMessage(s);else if(c)c.postMessage(s);else throw new Error('bezel: native bridge unavailable')}\n"
     "function invoke(cmd,payload){return new Promise(function(res,rej){var id=++n;p[id]=[res,rej];\n"
     "try{send(JSON.stringify({id:id,cmd:String(cmd),payload:payload===undefined?null:payload}))}catch(e){delete p[id];rej(e)}})}\n"
     "function on(ev,fn){(l[ev]=l[ev]||[]).push(fn);return function(){var a=l[ev]||[],i=a.indexOf(fn);if(i>=0)a.splice(i,1)}}\n"
+    "function fire(ev,d){(l[ev]||[]).slice().forEach(function(x){try{x(d)}catch(e){console.error(e)}})}\n"
+    "function later(v,ev){N++;Q=Promise.all([Q,v]).then(function(a){fire(ev,a[1])}).catch(console.error).then(function(){if(!--N)Q=0})}\n"
     "Object.defineProperty(w,'__bezel',{value:F({\n"
-    "_r:function(id,ok,v){var q=p[id];if(q){delete p[id];ok?q[0](v):q[1](new Error(v))}},\n"
-    "_e:function(ev,d){(l[ev]||[]).slice().forEach(function(f){try{f(d)}catch(e){console.error(e)}})}})});\n"
+    "_r:function(id,ok,v){var q=p[id];if(q){delete p[id];ok&1?q[0](ok>1?v():v):q[1](ok?v:new Error(v))}return!!q},\n"
+    "_f:function(u,b){return f.call(w,u).then(function(r){if(!r.ok)throw 0;return b?r.arrayBuffer():r.json()}).catch(function(){return invoke('bezel.large',u)})},\n"
+    "_e:function(ev,d){N?later(d,ev):fire(ev,d)},\n"
+    "_b:function(ev,v){var a=l[ev];if(!a||!a.length)return false;later(v(),ev);return true}})});\n"
     "Object.defineProperty(w,'bezel',{value:F({version:'0.1.0',invoke:invoke,on:on,\n"
-    "window:F({setTitle:function(t){return invoke('bezel.window.setTitle',{title:String(t)})}}),\n"
+    "window:F({label:w.__bezelWindow||'main',setTitle:function(t){return invoke('bezel.window.setTitle',{title:String(t)})}}),\n"
     "clipboard:F({read:function(){return invoke('bezel.clipboard.read')},\n"
     "write:function(t){return invoke('bezel.clipboard.write',{text:String(t)})}}),\n"
     "dialog:F({openFile:function(o){return invoke('bezel.dialog.openFile',o||{})},\n"
@@ -266,8 +435,13 @@ static struct {
     size_t cap, count;
     BezelIpcHandler handler;
     void *handler_ctx;
+    BezelStartHandler start;
+    void *start_ctx;
     uint32_t caps;
     char *csp; /* NULL means the default */
+    char origin[112]; /* "" means bezel://app */
+    char csp_default[256];
+    char entry_default[128];
     int headless;
     int diag;
     int mirror;
@@ -277,6 +451,26 @@ static struct {
     /* Linux/Windows headless eval: result arrives over the bridge. */
     void (*eval_sink)(int ok, const char *text);
     char eval_token[40];
+    /* the IPC call being handled, and the window it came from */
+    const char *from; /* NULL means "main" */
+    uint32_t serial;  /* that window's serial; 0 means 1 */
+    uint64_t call;    /* page call id, 0 when no reply is wanted */
+    int deferred;
+    struct {
+        char pattern[64];
+        uint32_t caps;
+    } wincaps[32];
+    int nwincaps;
+    /* runs JavaScript in one window; set by the backend in bezel_run */
+    int (*eval_window)(uint32_t serial, const char *js);
+    /* Hands a large value or raw bytes to one window: `head` is a script call
+     * up to its last argument, which is a function that gets the value. It is
+     * called only if the page still wants the value, and the script is true
+     * then. Returns 0 when taken (and copied). NULL where the backend cannot. */
+    int (*send_data)(uint32_t serial, const char *head, const void *data,
+                     size_t len, int bytes);
+    /* A page that could not fetch such a value asks for it here: the reply. */
+    char *(*take_data)(uint32_t serial, const char *payload);
 } bezel__g;
 
 /* ---- small helpers ----------------------------------------------------- */
@@ -288,6 +482,9 @@ BEZEL__INTERNAL char *bezel__strdup(const char *s)
     if (p) memcpy(p, s, n);
     return p;
 }
+
+BEZEL__INTERNAL const char *bezel__origin(void);
+BEZEL__INTERNAL int bezel__json_valid(const char *s);
 
 typedef struct BezelBuf {
     char *p;
@@ -441,10 +638,18 @@ BEZEL__INTERNAL const char *bezel__mime_for(const char *path)
         { "mp3", "audio/mpeg" },        { "wav", "audio/wav" },
         { "ogg", "audio/ogg" },         { "mp4", "video/mp4" },
         { "webm", "video/webm" },       { "pdf", "application/pdf" },
+        { "m4a", "audio/mp4" },         { "m4v", "video/mp4" },
+        { "mov", "video/quicktime" },   { "aac", "audio/aac" },
+        { "flac", "audio/flac" },       { "opus", "audio/ogg" },
+        { "cjs", "text/javascript" },   { "xhtml", "application/xhtml+xml" },
+        { "vtt", "text/vtt" },          { "csv", "text/csv" },
+        { "md", "text/markdown" },      { "apng", "image/apng" },
+        { "bmp", "image/bmp" },         { "webmanifest", "application/manifest+json" },
+        { "glb", "model/gltf-binary" }, { "gltf", "model/gltf+json" },
     };
     const char *dot = strrchr(path, '.');
     size_t i, j;
-    char ext[8];
+    char ext[16];
     if (!dot || strchr(dot, '/') || strlen(dot + 1) >= sizeof ext)
         return "application/octet-stream";
     for (j = 0; dot[1 + j]; j++) {
@@ -483,16 +688,51 @@ BEZEL__INTERNAL const BezelAsset *bezel__find_asset(const char *norm)
     return a->path ? a : NULL;
 }
 
+/* ---- the address of the app's pages ------------------------------------ */
+
+BEZEL__INTERNAL const char *bezel__origin(void)
+{
+    return bezel__g.origin[0] ? bezel__g.origin : BEZEL__ORIGIN_DEFAULT;
+}
+
+/* Stores "scheme://host": lower case, no port, no path, and not a scheme that
+ * a browser handles itself. Returns 0 or -1. */
+BEZEL__INTERNAL int bezel__set_origin(const char *origin)
+{
+    static const char *const taken[] = { "http", "https", "file", "ftp", "ws",
+        "wss", "data", "blob", "about", "javascript", "mailto", "tel" };
+    const char *p = origin, *host;
+    size_t n, i;
+    if (!origin) {
+        bezel__g.origin[0] = 0;
+        return 0;
+    }
+    if (!(*p >= 'a' && *p <= 'z')) return -1;
+    while ((*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') || *p == '+' ||
+           *p == '.' || *p == '-')
+        p++;
+    n = (size_t)(p - origin);
+    if (n > 31 || strncmp(p, "://", 3)) return -1;
+    for (i = 0; i < sizeof taken / sizeof taken[0]; i++)
+        if (strlen(taken[i]) == n && !memcmp(taken[i], origin, n)) return -1;
+    for (host = p = p + 3; (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9') ||
+         (p != host && (*p == '.' || *p == '-'));)
+        p++;
+    if (*p || p == host || p - host > 63) return -1;
+    memcpy(bezel__g.origin, origin, (size_t)(p - origin) + 1);
+    return 0;
+}
+
 /* Maps a full URL to an asset. Returns an HTTP status: 200 with *out set,
  * 400 for a rejected path, 404 for a wrong host or an unknown path. */
 BEZEL__INTERNAL int bezel__resolve_url(const char *url, const BezelAsset **out)
 {
-    static const char base[] = "bezel://app";
+    const char *base = bezel__origin();
     char norm[BEZEL__PATH_MAX];
     const char *path;
     *out = NULL;
-    if (!url || strncmp(url, base, sizeof base - 1)) return 404;
-    path = url + sizeof base - 1;
+    if (!url || strncmp(url, base, strlen(base))) return 404;
+    path = url + strlen(base);
     if (*path && *path != '/' && *path != '?' && *path != '#') return 404;
     if (bezel__normalize_path(path, 1, norm, sizeof norm)) return 400;
     *out = bezel__find_asset(norm);
@@ -536,7 +776,13 @@ BEZEL__INTERNAL int bezel__parse_range(const char *hdr, size_t total,
 
 BEZEL__INTERNAL const char *bezel__csp(void)
 {
-    return bezel__g.csp ? bezel__g.csp : BEZEL__CSP_DEFAULT;
+    const char *origin = bezel__origin();
+    if (bezel__g.csp) return bezel__g.csp;
+    snprintf(bezel__g.csp_default, sizeof bezel__g.csp_default,
+             "default-src 'self' %.*s: data: blob: 'unsafe-inline' "
+             "'wasm-unsafe-eval'; object-src 'none'; base-uri 'self'",
+             (int)strcspn(origin, ":"), origin);
+    return bezel__g.csp_default;
 }
 
 /* ---- trusted origins --------------------------------------------------- */
@@ -553,20 +799,24 @@ BEZEL__INTERNAL int bezel__has_origin(const char *url, const char *origin)
 BEZEL__INTERNAL int bezel__origin_trusted(const char *url)
 {
     if (!url) return 0;
-    if (bezel__has_origin(url, "bezel://app")) return 1;
+    if (bezel__has_origin(url, bezel__origin())) return 1;
     return bezel__g.entry_origin[0] &&
            bezel__has_origin(url, bezel__g.entry_origin);
 }
 
 /* Resolves the entry URL and records its origin as trusted when it is not
- * bezel://app (for example a local dev server chosen by native code). */
+ * the app's own (for example a local dev server chosen by native code). */
 BEZEL__INTERNAL const char *bezel__set_entry(const char *entry_url)
 {
     const char *p;
     size_t n;
     bezel__g.entry_origin[0] = 0;
-    if (!entry_url || !*entry_url) return BEZEL__ENTRY_DEFAULT;
-    if (bezel__has_origin(entry_url, "bezel://app")) return entry_url;
+    if (!entry_url || !*entry_url) {
+        snprintf(bezel__g.entry_default, sizeof bezel__g.entry_default,
+                 "%s/index.html", bezel__origin());
+        return bezel__g.entry_default;
+    }
+    if (bezel__has_origin(entry_url, bezel__origin())) return entry_url;
     p = strstr(entry_url, "://");
     if (!p) return entry_url;
     p += 3;
@@ -1071,16 +1321,18 @@ BEZEL__INTERNAL int bezel__css_link(BezelBuf *b, const char *entry,
     BezelBuf url = { NULL, 0, 0, 0 };
     char *full;
     int status;
-    if (!bezel__has_origin(href, "bezel://app")) {
+    const char *origin = bezel__origin();
+    if (!bezel__has_origin(href, origin)) {
         size_t n = strcspn(href, ":/?#");
         if (href[n] == ':' || !strncmp(href, "//", 2)) return -1;
         if (*href == '/') {
-            bezel__buf_str(&url, "bezel://app");
+            bezel__buf_str(&url, origin);
         } else {
             for (n = strcspn(entry, "?#"); n && entry[n - 1] != '/';) n--;
-            if (n <= sizeof "bezel://app" - 1)
-                bezel__buf_str(&url, "bezel://app/");
-            else
+            if (n <= strlen(origin)) {
+                bezel__buf_str(&url, origin);
+                bezel__buf_str(&url, "/");
+            } else
                 bezel__buf_put(&url, entry, n);
         }
     }
@@ -1494,6 +1746,18 @@ void bezel_set_ipc_handler(BezelIpcHandler handler, void *ctx)
 
 void bezel_set_capabilities(uint32_t caps) { bezel__g.caps = caps; }
 
+void bezel_set_start_handler(BezelStartHandler handler, void *ctx)
+{
+    bezel__g.start = handler;
+    bezel__g.start_ctx = ctx;
+}
+
+/* Every backend calls this in bezel_run, before the main window. */
+BEZEL__INTERNAL int bezel__start_app(void)
+{
+    return bezel__g.start ? bezel__g.start(bezel__g.start_ctx) : 0;
+}
+
 void bezel_set_mirror(const char *prelude_js)
 {
     bezel__g.mirror = 1;
@@ -1527,6 +1791,17 @@ char *bezel_ipc_error(const char *message)
     if (!p) return NULL;
     p[0] = 1;
     memcpy(p + 1, message, n + 1);
+    return p;
+}
+
+/* The same, behind 0x02: the value the Promise rejects with. */
+char *bezel_ipc_error_json(const char *json)
+{
+    char *p;
+    if (!bezel__json_valid(json))
+        return bezel_ipc_error("the error value was not valid JSON");
+    p = bezel_ipc_error(json);
+    if (p) p[0] = 2;
     return p;
 }
 
@@ -1564,11 +1839,122 @@ BEZEL__INTERNAL char *bezel__reply_path(char *path)
     return json;
 }
 
+BEZEL__INTERNAL int bezel__label_valid(const char *s)
+{
+    size_t n = 0;
+    if (!s || !*s) return 0;
+    for (; s[n]; n++) {
+        char c = s[n];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+              (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return 0;
+    }
+    return n < 64;
+}
+
+BEZEL__INTERNAL uint32_t bezel__caps_for(const char *label)
+{
+    uint32_t caps = 0;
+    int i;
+    if (!label || !strcmp(label, "main")) return bezel__g.caps;
+    for (i = 0; i < bezel__g.nwincaps; i++) {
+        const char *p = bezel__g.wincaps[i].pattern;
+        size_t n = strlen(p);
+        if (n && p[n - 1] == '*' ? !strncmp(label, p, n - 1) : !strcmp(label, p))
+            caps = bezel__g.wincaps[i].caps;
+    }
+    return caps;
+}
+
+BEZEL__INTERNAL int bezel__json_true(const char *obj, const char *key)
+{
+    const char *v = bezel__json_field(obj, key, NULL);
+    return v && !strncmp(v, "true", 4);
+}
+
+BEZEL__INTERNAL int bezel__json_nonempty_str(const char *obj, const char *key)
+{
+    const char *v = bezel__json_field(obj, key, NULL);
+    return v && *v == '"' && v[1] != '"';
+}
+
+/* bezel.window.*, bezel.events.*, bezel.opener.* and bezel.app.* */
+BEZEL__INTERNAL char *bezel__desktop(const char *sub, const char *payload,
+                                     uint32_t caps)
+{
+    const char *self = bezel__g.from ? bezel__g.from : "main";
+    char *res;
+    if (!strncmp(sub, "window.", 7)) {
+        const char *op = sub + 7;
+        char *label = bezel__json_get_string(payload, "label");
+        int global = !strcmp(op, "open") || !strcmp(op, "list");
+        int other = label && strcmp(label, self);
+        uint32_t need = global || other ? BEZEL_CAP_WINDOWS
+                                        : BEZEL_CAP_WINDOW_CONTROL;
+        if (!strcmp(op, "setTitle") && !other && (caps & BEZEL_CAP_WINDOW))
+            need = BEZEL_CAP_WINDOW;
+        if (!strcmp(op, "setCloseGuard"))
+            need = (other ? BEZEL_CAP_WINDOWS : 0u) | BEZEL_CAP_CLOSE_GUARD;
+        if ((caps & need) != need) {
+            const char *missing = !(caps & BEZEL_CAP_CLOSE_GUARD) &&
+                                  (need & BEZEL_CAP_CLOSE_GUARD)
+                                      ? "window:close-guard"
+                                  : (need & BEZEL_CAP_WINDOWS)
+                                      ? "window:all" : "window:control";
+            res = bezel__deny(missing);
+        } else
+            res = bezel_window_call(label ? label : self, op, payload);
+        free(label);
+        return res;
+    }
+    if (!strcmp(sub, "events.emit")) {
+        char *name, *to, *json = NULL;
+        const char *v, *end = NULL;
+        int rc;
+        if (!(caps & BEZEL_CAP_EVENTS)) return bezel__deny("events");
+        name = bezel__json_get_string(payload, "name");
+        to = bezel__json_get_string(payload, "to");
+        v = bezel__json_field(payload, "payload", &end);
+        if (v && (json = (char *)malloc((size_t)(end - v) + 1))) {
+            memcpy(json, v, (size_t)(end - v));
+            json[end - v] = 0;
+        }
+        /* "bezel:" events come from native code only */
+        if (!name || !strncmp(name, "bezel", 5))
+            rc = -1;
+        else
+            rc = to ? bezel_emit_event_to(to, name, json)
+                    : bezel_emit_event(name, json);
+        free(name);
+        free(to);
+        free(json);
+        return rc ? bezel_ipc_error("event not sent: bad name or window")
+                  : NULL;
+    }
+    if (!strcmp(sub, "opener.openUrl")) {
+        char *url;
+        int rc;
+        if (!(caps & BEZEL_CAP_OPENER)) return bezel__deny("opener");
+        url = bezel__json_get_string(payload, "url");
+        rc = url ? bezel_open_url(url) : -1;
+        free(url);
+        return rc ? bezel_ipc_error("only http, https, mailto and tel links open")
+                  : NULL;
+    }
+    if (!strcmp(sub, "app.restart")) {
+        if (!(caps & BEZEL_CAP_RESTART)) return bezel__deny("app:restart");
+        return bezel_restart()
+            ? bezel_ipc_error("restart is not supported on this platform")
+            : NULL;
+    }
+    return bezel_ipc_error("unknown built-in command");
+}
+
 /* Commands in the reserved "bezel." namespace. `payload` is valid JSON. */
 BEZEL__INTERNAL char *bezel__builtin(const char *cmd, const char *payload)
 {
     const char *sub = cmd + 6;
-    uint32_t caps = bezel__g.caps;
+    uint32_t caps = bezel__caps_for(bezel__g.from);
 
     /* A mirror runs no built-in except its own plumbing: the host sees, and
      * answers for, everything else. */
@@ -1576,10 +1962,12 @@ BEZEL__INTERNAL char *bezel__builtin(const char *cmd, const char *payload)
         return bezel__g.handler
             ? bezel__g.handler(cmd, payload, bezel__g.handler_ctx)
             : bezel_ipc_error("denied by mirror");
-    if (!strcmp(sub, "window.setTitle")) {
+    if (!strcmp(sub, "window.setTitle") && !bezel__g.from &&
+        !bezel__json_field(payload, "label", NULL)) {
         char *title;
         int rc;
-        if (!(caps & BEZEL_CAP_WINDOW)) return bezel__deny("window");
+        if (!(caps & (BEZEL_CAP_WINDOW | BEZEL_CAP_WINDOW_CONTROL)))
+            return bezel__deny("window");
         title = bezel__json_get_string(payload, "title");
         if (!title) return bezel_ipc_error("expected {title: string}");
         rc = bezel_window_set_title(title);
@@ -1605,7 +1993,18 @@ BEZEL__INTERNAL char *bezel__builtin(const char *cmd, const char *payload)
     if (!strcmp(sub, "dialog.openFile") || !strcmp(sub, "dialog.saveFile")) {
         char *title, *arg, *path;
         int open = sub[7] == 'o';
-        if (!(caps & BEZEL_CAP_DIALOG)) return bezel__deny("dialog");
+        if (open) {
+            if (!(caps & (BEZEL_CAP_DIALOG | BEZEL_CAP_DIALOG_OPEN)))
+                return bezel__deny("dialog:open");
+        } else if (!(caps & BEZEL_CAP_DIALOG)) {
+            return bezel__deny("dialog");
+        }
+        if (open && (bezel__json_true(payload, "directory") ||
+                     bezel__json_true(payload, "multiple") ||
+                     bezel__json_nonempty_str(payload, "defaultPath")))
+            return bezel_dialog_open(payload);
+        if (!open && bezel__json_nonempty_str(payload, "defaultPath"))
+            return bezel_dialog_save(payload);
         title = bezel__json_get_string(payload, "title");
         arg = bezel__json_get_string(payload,
                                      open ? "extensions" : "defaultName");
@@ -1646,7 +2045,18 @@ BEZEL__INTERNAL char *bezel__builtin(const char *cmd, const char *payload)
         free(text);
         return NULL;
     }
-    return bezel_ipc_error("unknown built-in command");
+    return bezel__desktop(sub, payload, caps);
+}
+
+/* Settles call `id` of a window with a value its page fetches. 0 or -1. */
+BEZEL__INTERNAL int bezel__send_large(uint32_t serial, uint64_t id,
+                                      const void *data, size_t len, int bytes)
+{
+    char head[96];
+    if (!bezel__g.send_data) return -1;
+    snprintf(head, sizeof head, "window.__bezel&&window.__bezel._r(%llu,3,",
+             (unsigned long long)id);
+    return bezel__g.send_data(serial, head, data, len, bytes);
 }
 
 /* Handles one bridge message: JSON text {"id":N,"cmd":"...","payload":...}.
@@ -1659,6 +2069,8 @@ BEZEL__INTERNAL char *bezel__dispatch(const char *msg)
     char *cmd = NULL, *payload = NULL, *res = NULL;
     char num[32];
     long long id = 0;
+    uint64_t outer_call;
+    int outer_deferred, deferred, inlined = 0;
     BezelBuf js = { NULL, 0, 0, 0 };
 
     if (!msg || !bezel__json_valid(msg)) return NULL;
@@ -1681,20 +2093,42 @@ BEZEL__INTERNAL char *bezel__dispatch(const char *msg)
         payload = bezel__strdup("null");
     }
 
+    /* a handler may run a nested loop that dispatches again */
+    outer_call = bezel__g.call;
+    outer_deferred = bezel__g.deferred;
+    bezel__g.call = (uint64_t)id & 0xFFFFFFFFFFFFull;
+    bezel__g.deferred = 0;
+
     if (!cmd || !payload)
         res = bezel_ipc_error("out of memory");
     else if (!bezel__name_valid(cmd))
         res = bezel_ipc_error("invalid command name");
-    else if (!strncmp(cmd, "bezel.", 6))
+    else if (!strcmp(cmd, "bezel.large") && bezel__g.take_data) {
+        res = bezel__g.take_data(bezel__g.serial, payload);
+        inlined = 1;
+    } else if (!strncmp(cmd, "bezel.", 6))
         res = bezel__builtin(cmd, payload);
+    else if (bezel__g.from && !bezel__g.mirror &&
+             !(bezel__caps_for(bezel__g.from) & BEZEL_CAP_IPC))
+        res = bezel__deny("ipc");
     else if (bezel__g.handler)
         res = bezel__g.handler(cmd, payload, bezel__g.handler_ctx);
     else
         res = bezel_ipc_error("no IPC handler registered");
     free(cmd);
     free(payload);
+    deferred = bezel__g.deferred;
+    bezel__g.call = outer_call;
+    bezel__g.deferred = outer_deferred;
 
-    if (id == 0) { /* fire-and-forget */
+    if (id == 0 || deferred) { /* fire-and-forget, or answered later */
+        bezel_free(res);
+        return NULL;
+    }
+    if (res && !inlined && res[0] != 1 && res[0] != 2 && bezel__g.send_data &&
+        strlen(res) >= BEZEL__LARGE && bezel__json_valid(res) &&
+        !bezel__send_large(bezel__g.serial ? bezel__g.serial : 1, (uint64_t)id,
+                           res, strlen(res), 0)) {
         bezel_free(res);
         return NULL;
     }
@@ -1704,6 +2138,9 @@ BEZEL__INTERNAL char *bezel__dispatch(const char *msg)
     if (res && res[0] == 1) {
         bezel__buf_str(&js, ",0,");
         bezel__buf_json_str(&js, res + 1);
+    } else if (res && res[0] == 2) {
+        bezel__buf_str(&js, ",2,");
+        bezel__buf_str(&js, res + 1);
     } else if (res && !bezel__json_valid(res)) {
         bezel__buf_str(&js, ",0,\"IPC handler returned invalid JSON\"");
     } else {
@@ -1729,6 +2166,178 @@ BEZEL__INTERNAL char *bezel__event_js(const char *name, const char *json)
     bezel__buf_str(&js, ");");
     return bezel__buf_take(&js);
 }
+
+/* ---- calls answered later, and per-window permissions ------------------ */
+
+uint64_t bezel_ipc_defer(void)
+{
+    if (!bezel__g.call) return 0;
+    bezel__g.deferred = 1;
+    return (uint64_t)(bezel__g.serial ? bezel__g.serial : 1) << 48 |
+           bezel__g.call;
+}
+
+const char *bezel_ipc_window(void)
+{
+    return bezel__g.from ? bezel__g.from : "main";
+}
+
+/* Page call ids start at a random number on every load, so an answer for a
+ * page that has been reloaded matches nothing. */
+BEZEL__INTERNAL int bezel__settle(uint64_t ticket, int ok, const char *text)
+{
+    BezelBuf js = { NULL, 0, 0, 0 };
+    char head[96], *out;
+    int rc;
+    if (!ticket) return -1;
+    if (ok == 1 && strlen(text) >= BEZEL__LARGE &&
+        !bezel__send_large((uint32_t)(ticket >> 48),
+                           ticket & 0xFFFFFFFFFFFFull, text, strlen(text), 0))
+        return 0;
+    snprintf(head, sizeof head, "window.__bezel&&window.__bezel._r(%llu,%d,",
+             (unsigned long long)(ticket & 0xFFFFFFFFFFFFull), ok);
+    bezel__buf_str(&js, head);
+    if (ok) bezel__buf_str(&js, text);
+    else bezel__buf_json_str(&js, text);
+    bezel__buf_str(&js, ");");
+    out = bezel__buf_take(&js);
+    rc = out && bezel__g.eval_window
+        ? bezel__g.eval_window((uint32_t)(ticket >> 48), out) : -1;
+    free(out);
+    return rc;
+}
+
+int bezel_ipc_resolve(uint64_t ticket, const char *json)
+{
+    if (json && !bezel__json_valid(json)) return -1;
+    return bezel__settle(ticket, 1, json ? json : "null");
+}
+
+int bezel_ipc_reject(uint64_t ticket, const char *message)
+{
+    return bezel__settle(ticket, 0, message ? message : "error");
+}
+
+int bezel_ipc_reject_json(uint64_t ticket, const char *json)
+{
+    return bezel__json_valid(json) ? bezel__settle(ticket, 2, json) : -1;
+}
+
+int bezel_ipc_resolve_bytes(uint64_t ticket, const void *bytes, size_t len)
+{
+    if (!ticket || (!bytes && len)) return -1;
+    if (!bezel__send_large((uint32_t)(ticket >> 48),
+                           ticket & 0xFFFFFFFFFFFFull, bytes, len, 1))
+        return 0;
+    bezel__settle(ticket, 0, "raw bytes are not supported on this platform");
+    return -1;
+}
+
+int bezel_set_window_capabilities(const char *pattern, uint32_t caps)
+{
+    char bare[64];
+    size_t n = pattern ? strlen(pattern) : 0;
+    if (!n || n >= sizeof bare) return -1;
+    if (!strcmp(pattern, "main")) {
+        bezel__g.caps = caps;
+        return 0;
+    }
+    memcpy(bare, pattern, n + 1);
+    if (bare[n - 1] == '*') bare[n - 1] = 0;
+    if (*bare && !bezel__label_valid(bare)) return -1;
+    if (bezel__g.nwincaps >= 32) return -1;
+    memcpy(bezel__g.wincaps[bezel__g.nwincaps].pattern, pattern, n + 1);
+    bezel__g.wincaps[bezel__g.nwincaps++].caps = caps;
+    return 0;
+}
+
+#ifdef BEZEL__SINGLE_WINDOW /* Linux and Windows: no desktop layer yet */
+BEZEL__INTERNAL int bezel__eval_window(uint32_t serial, const char *js)
+{
+    return serial == 1 ? bezel_eval_js(js) : -1;
+}
+int bezel_emit_event_to(const char *label, const char *name, const char *json)
+{
+    return !label || !strcmp(label, "main") ? bezel_emit_event(name, json) : -1;
+}
+int bezel_set_window_options(const char *json) { return json ? -1 : 0; }
+int bezel_set_page_origin(const char *origin)
+{
+    return !origin || !strcmp(origin, BEZEL__ORIGIN_DEFAULT) ? 0 : -1;
+}
+int bezel_emit_bytes(const char *label, const char *name, const void *bytes,
+                     size_t len)
+{
+    (void)label;
+    (void)name;
+    (void)bytes;
+    (void)len;
+    return -1;
+}
+int bezel_app_activate(void) { return -1; }
+int bezel_app_hide(void) { return -1; }
+int bezel_set_dock_icon(int visible) { return visible ? 0 : -1; }
+int bezel_tray_update(const char *json)
+{
+    (void)json;
+    return -1;
+}
+char *bezel_dialog_save(const char *options_json)
+{
+    (void)options_json;
+    return bezel_ipc_error(
+        "a starting folder is not supported on this platform");
+}
+char *bezel_window_call(const char *label, const char *op, const char *args)
+{
+    char msg[160];
+    (void)label;
+    (void)args;
+    snprintf(msg, sizeof msg,
+             "bezel.window.%.60s is not supported on this platform", op);
+    return bezel_ipc_error(msg);
+}
+void bezel_set_window_handler(BezelWindowHandler handler, void *ctx)
+{
+    (void)handler;
+    (void)ctx;
+}
+int bezel_menu_add(const char *menu, const char *id, const char *title,
+                   const char *accelerator)
+{
+    (void)menu;
+    (void)id;
+    (void)title;
+    (void)accelerator;
+    return -1;
+}
+int bezel_set_menu_options(const char *json)
+{
+    (void)json;
+    return -1;
+}
+int bezel_single_instance(const char *app_id, int argc,
+                          const char *const *argv)
+{
+    (void)app_id;
+    (void)argc;
+    (void)argv;
+    return -1;
+}
+int bezel_restart(void) { return -1; }
+char *bezel_resource_path(const char *name)
+{
+    (void)name;
+    return NULL;
+}
+int bezel_set_media_permissions(uint32_t mask) { return mask ? -1 : 0; }
+char *bezel_dialog_open(const char *options_json)
+{
+    (void)options_json;
+    return bezel_ipc_error("folder and multiple selection and a starting "
+                           "folder are not supported on this platform");
+}
+#endif
 
 /* ---- startup eval (shared by the Linux and Windows backends) ----------- */
 

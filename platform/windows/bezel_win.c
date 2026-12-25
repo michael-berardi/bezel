@@ -18,7 +18,13 @@
  * and tooltip only, so `title` is the tooltip when `tooltip` is NULL.
  *
  * Launch gap: the window waits for the page. Only macOS shows it sooner, in the
- * page's background colour (bezel__page_background).
+ * page's background colour (bezel__page_background). Not supported here: more
+ * than one window, extra window options, window operations and events, menus,
+ * file drops, single
+ * instance, restart, media permissions, resource paths, folder or multiple
+ * selection, a dialog's starting folder, a page origin other than bezel://app,
+ * raw bytes, a tray menu or icon, activation and running without a taskbar
+ * entry (see docs/desktop.md).
  *
  * Mirror gap: headless and mirror runs keep their WebView2 profile in a
  * separate "-headless" user-data folder. That never touches the app's own
@@ -50,6 +56,7 @@
 #include "WebView2.h"
 
 #define BEZEL_PLATFORM_IMPLEMENTATION
+#define BEZEL__SINGLE_WINDOW
 #include "bezel_platform.h"
 
 /* Oldest runtime that supports custom scheme registration. */
@@ -204,8 +211,19 @@ static void bz_open_external(const WCHAR *uri)
 {
     if (bezel__g.headless || !uri) return;
     if (!StrCmpNIW(uri, L"https://", 8) || !StrCmpNIW(uri, L"http://", 7) ||
-        !StrCmpNIW(uri, L"mailto:", 7))
+        !StrCmpNIW(uri, L"mailto:", 7) || !StrCmpNIW(uri, L"tel:", 4))
         ShellExecuteW(NULL, L"open", uri, NULL, NULL, SW_SHOWNORMAL);
+}
+
+int bezel_open_url(const char *url)
+{
+    WCHAR wide[2048];
+    if (!url || (strncmp(url, "https://", 8) && strncmp(url, "http://", 7) &&
+                 strncmp(url, "mailto:", 7) && strncmp(url, "tel:", 4)) ||
+        !MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, url, -1, wide, 2048))
+        return -1;
+    bz_open_external(wide);
+    return 0;
 }
 
 /* Every stop goes through the message queue, so the controller is never
@@ -662,7 +680,7 @@ static HRESULT STDMETHODCALLTYPE bz_on_resource_Invoke(
     if (status == 200) {
         reason = "OK";
         bezel__buf_str(&headers, asset->mime);
-        if (asset->is_html && *bezel__csp()) {
+        if (*bezel__csp()) {
             bezel__buf_str(&headers, "\r\nContent-Security-Policy: ");
             bezel__buf_str(&headers, bezel__csp());
         }
@@ -1210,6 +1228,7 @@ int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
     bz.cfg.title = NULL; /* the caller's string is not ours to keep */
     bezel__g.headless = cfg->headless != 0;
     bezel__g.diag = cfg->headless || cfg->devtools;
+    bezel__g.eval_window = bezel__eval_window;
     bezel__g.eval_sink = NULL;
     bezel__g.eval_token[0] = 0;
     bz.entry = bezel__strdup(bezel__set_entry(entry_url));
@@ -1224,6 +1243,8 @@ int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
     screen = GetDC(NULL);
     bz.dpi = screen ? GetDeviceCaps(screen, LOGPIXELSX) : 96;
     if (screen) ReleaseDC(NULL, screen);
+    code = bezel__start_app();
+    if (code) goto done;
 
     memset(&wc, 0, sizeof wc);
     wc.cbSize = sizeof wc;
