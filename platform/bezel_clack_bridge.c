@@ -22,6 +22,9 @@
 #include <mach-o/dyld.h>
 #include <mach-o/fat.h>
 #include <mach-o/loader.h>
+#elif defined(__linux__)
+#include <elf.h>
+#include <sys/syscall.h>
 #endif
 #include <dirent.h>
 #include <fcntl.h>
@@ -270,7 +273,7 @@ static ClackString instance_id;
 int64_t bezel_bridge_desktop(ClackString options, ClackString single,
                              int64_t media, ClackString setup) {
     if (options.len && bezel_set_window_options(options.data)) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
         return 1;
 #else
         fputs("bezel: extra window options are not supported on this platform\n", stderr);
@@ -285,7 +288,7 @@ int64_t bezel_bridge_desktop(ClackString options, ClackString single,
         if (next) *next++ = 0;
         if (line[0] == 'o') {
             if (bezel_set_page_origin(line + 2)) {
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
                 /* Starting elsewhere would hide the user's saved data. */
                 fprintf(stderr, "bezel: %s cannot be the page origin\n", line + 2);
                 return 1;
@@ -481,7 +484,7 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
     if (!mirror && !cfg.headless && instance_id.len) {
         int first = bezel_single_instance(instance_id.data, 0, NULL);
         if (!first) return BEZEL_EXIT_OK;
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(__linux__)
         if (first < 0) { /* two copies may damage the data of an app that asked for one */
             fputs("bezel: cannot tell whether the app is already running\n", stderr);
             return BEZEL_EXIT_FAILED;
@@ -518,6 +521,30 @@ ClackString bezel_bundle_home(ClackString allowed, int64_t look) {
     if (look) return access(path, F_OK) == 0 ? str(path) : clack_str_new();
     ClackString error = clack_str_new();
     if (mkdir(path, 0700) && errno != EEXIST) fprintf(stderr, "bezel: cannot create %s\n", path);
+    for (const char *line = allowed.data, *end; line && (end = strchr(line, '\n')); line = end + 1) {
+        ClackString folder = str(path);
+        clack_str_push_char(&folder, '/');
+        for (const char *c = line; c < end; ++c) clack_str_push_char(&folder, *c);
+        if (!clack_fs_create_dir_all(folder, &error)) fprintf(stderr, "bezel: cannot create %s\n", folder.data);
+        clack_str_drop(&folder);
+    }
+    clack_str_drop(&error);
+    return str(path);
+#elif defined(__linux__)
+    const char *id = getenv("BEZEL_BUNDLE_ID");
+    const char *xdg = getenv("XDG_DATA_HOME"), *home = getenv("HOME");
+    char path[PATH_MAX];
+    if (!id || !*id || strchr(id, '/') || strstr(id, "..")) return clack_str_new();
+    int n = -1;
+    if (xdg && xdg[0] == '/') n = snprintf(path, sizeof path, "%s/%s", xdg, id);
+    else if (home && home[0] == '/') n = snprintf(path, sizeof path, "%s/.local/share/%s", home, id);
+    if (n < 0 || (size_t)n >= sizeof path) return clack_str_new();
+    if (look) return access(path, F_OK) == 0 ? str(path) : clack_str_new();
+    ClackString error = clack_str_new();
+    ClackString base = str(path);
+    if (!clack_fs_create_dir_all(base, &error)) fprintf(stderr, "bezel: cannot create %s\n", path);
+    clack_str_drop(&base);
+    chmod(path, 0700);
     for (const char *line = allowed.data, *end; line && (end = strchr(line, '\n')); line = end + 1) {
         ClackString folder = str(path);
         clack_str_push_char(&folder, '/');
@@ -799,6 +826,8 @@ int64_t bezel_unlock(void) {
 int64_t bezel_exchange(ClackString a, ClackString b) {
 #ifdef __APPLE__
     return clean(a) && clean(b) ? renamex_np(a.data, b.data, RENAME_SWAP) : -1;
+#elif defined(__linux__) && defined(SYS_renameat2)
+    return clean(a) && clean(b) ? syscall(SYS_renameat2, AT_FDCWD, a.data, AT_FDCWD, b.data, 2 /* RENAME_EXCHANGE */) : -1;
 #else
     (void)a; (void)b;
     return -1;
@@ -858,6 +887,42 @@ int64_t bezel_program_kind(ClackString path) {
     if (n != sizeof head || (head[0] != MH_MAGIC_64 && head[0] != MH_MAGIC)) return 0;
     type = head[3];
     return type == MH_EXECUTE ? 1 : type == MH_DYLIB || type == MH_BUNDLE || type == MH_DYLINKER ? 2 : 0;
+#elif defined(__linux__)
+    unsigned char hdr[64] = {0};
+    int fd = clean(path) ? open(path.data, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) : -1;
+    ssize_t n = fd < 0 ? 0 : pread(fd, hdr, sizeof hdr, 0);
+    if (n < (ssize_t)sizeof(Elf64_Ehdr) || memcmp(hdr, ELFMAG, SELFMAG) != 0) {
+        if (fd >= 0) close(fd);
+        return 0;
+    }
+    int64_t kind = 0;
+    if (hdr[EI_CLASS] == ELFCLASS64) {
+        Elf64_Ehdr eh;
+        memcpy(&eh, hdr, sizeof eh);
+        if (eh.e_type == ET_EXEC) kind = 1;
+        else if (eh.e_type == ET_DYN) {
+            kind = 2;
+            for (uint16_t i = 0; i < eh.e_phnum && i < 64; ++i) {
+                Elf64_Phdr ph;
+                if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint64_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
+                if (ph.p_type == PT_INTERP) { kind = 1; break; }
+            }
+        }
+    } else if (hdr[EI_CLASS] == ELFCLASS32) {
+        Elf32_Ehdr eh;
+        memcpy(&eh, hdr, sizeof eh);
+        if (eh.e_type == ET_EXEC) kind = 1;
+        else if (eh.e_type == ET_DYN) {
+            kind = 2;
+            for (uint16_t i = 0; i < eh.e_phnum && i < 64; ++i) {
+                Elf32_Phdr ph;
+                if (pread(fd, &ph, sizeof ph, (off_t)(eh.e_phoff + (uint32_t)i * eh.e_phentsize)) != (ssize_t)sizeof ph) break;
+                if (ph.p_type == PT_INTERP) { kind = 1; break; }
+            }
+        }
+    }
+    if (fd >= 0) close(fd);
+    return kind;
 #else
     (void)path;
     return 0;
