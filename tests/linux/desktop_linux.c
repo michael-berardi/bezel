@@ -152,9 +152,20 @@ static void on_eval_in_done(GObject *src, GAsyncResult *res, gpointer data)
     g_clear_object(&val);
 }
 
+static int g_frame_calls = 0;
+
 static char *test_ipc(const char *cmd, const char *payload, void *ctx)
 {
     (void)ctx;
+    if (!strcmp(cmd, "fromFrame")) {
+        g_frame_calls++;
+        return NULL;
+    }
+    if (!strcmp(cmd, "frameCalls")) {
+        char n[16];
+        snprintf(n, sizeof n, "%d", g_frame_calls);
+        return bezel__strdup(n);
+    }
     if (!strcmp(cmd, "who"))
         return bezel__json_quote(bezel_ipc_window());
 
@@ -436,6 +447,12 @@ static const uint8_t CHILD_HTML[] =
     "<!doctype html><html><head><meta charset=utf-8><title>child page</title>"
     "<script>window.first = bezel.window.label;</script></head><body>child</body></html>";
 
+/* Calls the bridge as a frame can: straight through WebKit's own object. */
+static const uint8_t FRAME_HTML[] =
+    "<!doctype html><script>for (const k of ['', 'x'.repeat(32)])"
+    " webkit.messageHandlers.bezel.postMessage(k + JSON.stringify({ id: 0, cmd: 'fromFrame', payload: null }));"
+    " parent.postMessage('sent', '*');</script>";
+
 static const uint8_t STRICT_HTML[] =
     "<!doctype html><html><head><meta charset=utf-8>"
     "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'self' 'unsafe-inline'; connect-src 'none'\">"
@@ -455,6 +472,7 @@ static void register_common_assets(void)
 {
     bezel_register_asset("/index.html", MAIN_HTML, sizeof MAIN_HTML - 1, "text/html; charset=utf-8");
     bezel_register_asset("/child.html", CHILD_HTML, sizeof CHILD_HTML - 1, "text/html; charset=utf-8");
+    bezel_register_asset("/frame.html", FRAME_HTML, sizeof FRAME_HTML - 1, "text/html; charset=utf-8");
     bezel_register_asset("/strict.html", STRICT_HTML, sizeof STRICT_HTML - 1, "text/html; charset=utf-8");
     bezel_register_asset("/tray.png", TINY_PNG, sizeof TINY_PNG, "image/png");
     bezel_register_asset("/range.bin", RANGE_BIN, sizeof RANGE_BIN, "application/octet-stream");
@@ -620,6 +638,21 @@ static const char API_JS[] =
     "const r206 = await fetch('range.bin', { headers: { Range: 'bytes=10-29' } });\n"
     "eq([r206.status, (await r206.arrayBuffer()).byteLength], [206, 20], 'Range 206');\n"
     "ok(isSecureContext, 'secure context');\n"
+    "\n"
+    "/* 8. Only the top frame has a bridge; a reload keeps it */\n"
+    "for (const sandbox of [null, 'allow-scripts']) {\n"
+    "  const f = document.createElement('iframe'); if (sandbox) f.setAttribute('sandbox', sandbox);\n"
+    "  const sent = new Promise(r => addEventListener('message', e => r(e.data), { once: true }));\n"
+    "  f.src = 'frame.html'; document.body.append(f);\n"
+    "  eq(await sent, 'sent', 'frame ran ' + sandbox); await sleep(100); f.remove();\n"
+    "  eq(await call('frameCalls'), 0, 'subframe refused ' + sandbox);\n"
+    "}\n"
+    "await win('open', { label: 'display-3', url: 'child.html' });\n"
+    "await until(async () => await inWin('display-3', 'return document.title') === 'child page', 'd3 loaded');\n"
+    "await inWin('display-3', 'document.title=\"old\";setTimeout(()=>location.reload(),0);return 0');\n"
+    "await until(async () => await inWin('display-3', 'return document.title').catch(() => 0) === 'child page', 'd3 reloaded');\n"
+    "eq(await inWin('display-3', 'return [await bezel.invoke(\"who\"), await bezel.invoke(\"later\", { ms: 5, value: 3 })]'), ['display-3', 3], 'bridge after a reload');\n"
+    "await win('destroy', { label: 'display-3' });\n"
     "for (const u of ['https://example.com/', 'file:///etc/hosts', 'data:text/html,x', 'bezel://other/']) location.href = u;\n"
     "await sleep(250); eq(location.href, 'bezel://app/index.html', 'navigation blocked');\n"
     "return passed;\n";
@@ -836,11 +869,301 @@ static int run_tray_windowed_test(void)
     return bezel_run(&cfg, NULL, "bezel.invoke('quit'); return document.title;", NULL, 10000);
 }
 
+/* ---- a handler that closes the window it is told about ------------------ */
+
+static const char *g_close_on; /* the event that closes its window */
+static int g_after_close;      /* events for a window that is gone */
+
+static int on_closing_event(const char *label, const char *event,
+                            const char *json, void *ctx)
+{
+    (void)json;
+    (void)ctx;
+    if (strcmp(event, "closed") && !bz_find_pane_by_label(label))
+        g_after_close++;
+    if (strcmp(event, g_close_on)) return 0;
+    bezel_free(bezel_window_call(label, "destroy", NULL));
+    /* `label` stays readable for the whole call. */
+    if (strcmp(label, "pop") && strcmp(label, "main")) g_after_close++;
+    return 0;
+}
+
+static BzPane *open_pop(const char *event)
+{
+    g_close_on = event;
+    char *err = bezel_window_call("pop", "open",
+                                  "{\"url\":\"child.html\",\"fileDrops\":true}");
+    assert(!err);
+    BzPane *p = bz_find_pane_by_label("pop");
+    assert(p);
+    return p;
+}
+
+static void popped(const char *what)
+{
+    if (bz_find_pane_by_label("pop") || g_after_close) {
+        fprintf(stderr, "closing on %s: open or used after close\n", what);
+        exit(1);
+    }
+    printf("%s ", what);
+}
+
+static const char *g_last_event;
+
+static gboolean closing_steps(gpointer unused)
+{
+    (void)unused;
+    if (!bz.loaded) return G_SOURCE_CONTINUE;
+    BzPane *p = open_pop("blur");
+    p->focused = TRUE;
+    bz_on_focus_out(p->window, NULL, p);
+    popped("blur");
+
+    p = open_pop("menu");
+    bz_find_pane_by_label("main")->focused = FALSE;
+    p->focused = TRUE;
+    bz_menu_item_activate(NULL, (gpointer) "close");
+    popped("menu");
+
+    p = open_pop("close-requested");
+    bz_on_delete(p->window, NULL, p);
+    popped("close-requested");
+
+    open_pop("close-requested");
+    bezel_free(bezel_window_call("pop", "close", NULL));
+    popped("close");
+
+    p = open_pop("drag-leave");
+    p->drag_entered = TRUE;
+    g_signal_emit_by_name(p->view, "drag-leave", NULL, 0u);
+    popped("drag-leave");
+
+    p = open_pop("move");
+    GdkEventConfigure ev = { .x = 7, .y = 9, .width = 77, .height = 99 };
+    p->last_sent_x = p->last_sent_w = -1;
+    bz_on_configure(p->window, &ev, p);
+    popped("move");
+
+    p = open_pop("web-process-gone");
+    WebKitWebView *view = g_object_ref(p->view);
+    bz_on_web_process_terminated(view, WEBKIT_WEB_PROCESS_CRASHED, p);
+    g_object_unref(view);
+    popped("web-process-gone");
+
+    /* The main window last: it ends the app. */
+    g_close_on = g_last_event;
+    if (!strcmp(g_last_event, "quit-requested")) {
+        bz_request_quit(FALSE);
+    } else {
+        if (!bz.pending_instances)
+            bz.pending_instances = g_ptr_array_new_with_free_func(g_free);
+        g_ptr_array_add(bz.pending_instances, g_strdup("{}"));
+        g_ptr_array_add(bz.pending_instances, g_strdup("{}"));
+        bz_deliver_instances();
+    }
+    popped(g_last_event);
+    return G_SOURCE_REMOVE;
+}
+
+static int run_closing_test(const char *last)
+{
+    g_last_event = last;
+    register_common_assets();
+    bezel_set_capabilities(BEZEL_CAP_ALL);
+    bezel_set_window_handler(on_closing_event, NULL);
+    g_close_on = "";
+    g_timeout_add(20, closing_steps, NULL);
+    return bezel_run(NULL, NULL, NULL, NULL, 20000);
+}
+
+/* ---- quitting while a dialog is open ------------------------------------ */
+
+static int count_dialogs(GtkWidget **first)
+{
+    int n = 0;
+    GList *tops = gtk_window_list_toplevels();
+    for (GList *it = tops; it; it = it->next)
+        if (GTK_IS_DIALOG(it->data) && gtk_widget_get_visible(it->data)) {
+            if (first) *first = it->data;
+            n++;
+        }
+    g_list_free(tops);
+    return n;
+}
+
+/* One dialog, then a second one inside it, then the end of the app. */
+static gboolean quit_dialog_steps(gpointer unused)
+{
+    (void)unused;
+    static int open = 0;
+    if (!bz.loaded || count_dialogs(NULL) != open) return G_SOURCE_CONTINUE;
+    if (open == 2) {
+        bezel_quit(0);
+        return G_SOURCE_REMOVE;
+    }
+    open++;
+    g_timeout_add(50, quit_dialog_steps, NULL);
+    char *got = open == 1 ? bezel_dialog_open_file(NULL, NULL)
+                          : bezel_dialog_save("{\"defaultName\":\"a\"}");
+    assert(!got && bz.stopping);
+    assert(!bezel_dialog_open("{}")); /* and none opens any more */
+    printf("closed ");
+    return G_SOURCE_REMOVE;
+}
+
+static int run_quit_dialog_test(void)
+{
+    register_common_assets();
+    g_timeout_add(50, quit_dialog_steps, NULL);
+    return bezel_run(NULL, NULL, NULL, NULL, 0);
+}
+
+/* ---- menu order --------------------------------------------------------- */
+
+static void print_menu_bar(void)
+{
+    BzPane *p = bz_find_pane_by_label("main");
+    GList *tops = gtk_container_get_children(GTK_CONTAINER(p->menubar));
+    for (GList *it = tops; it; it = it->next)
+        printf("%s%s", it == tops ? "" : ",",
+               gtk_menu_item_get_label(GTK_MENU_ITEM(it->data)));
+    printf(" ");
+    g_list_free(tops);
+}
+
+static void *menu_order_thread(void *arg)
+{
+    (void)arg;
+    bezel_set_menu_options("{\"order\":[\"Tools\"]}");
+    return NULL;
+}
+
+static gboolean menu_order_steps(gpointer unused)
+{
+    (void)unused;
+    static int step = 0;
+    if (!bz.loaded) return G_SOURCE_CONTINUE;
+    print_menu_bar();
+    if (step++) {
+        bezel_set_menu_options(NULL);
+        print_menu_bar();
+        bezel_quit(0);
+        return G_SOURCE_REMOVE;
+    }
+    pthread_t th;
+    pthread_create(&th, NULL, menu_order_thread, NULL);
+    pthread_join(th, NULL);
+    return G_SOURCE_CONTINUE;
+}
+
+static int run_menu_order_test(void)
+{
+    register_common_assets();
+    bezel_menu_add("File", "f", "F", NULL);
+    bezel_menu_add("Edit", "e", "E", NULL);
+    bezel_menu_add("Tools", "t", "T", NULL);
+    bezel_menu_add("File", "g", "G", NULL);
+    bezel_set_menu_options(
+        "{\"order\":[\"Tools\",\"None\",\"Edit\",\"Tools\"]}");
+    g_timeout_add(50, menu_order_steps, NULL);
+    return bezel_run(NULL, NULL, NULL, NULL, 10000);
+}
+
+/* ---- camera and microphone ---------------------------------------------- */
+
+/* The user allows the microphone only. */
+static gboolean media_answer(gpointer unused)
+{
+    (void)unused;
+    GtkWidget *dialog = NULL;
+    if (count_dialogs(&dialog) != 1) return G_SOURCE_CONTINUE;
+    char *text = NULL;
+    g_object_get(dialog, "text", &text, NULL);
+    printf("[%s] ", text);
+    gtk_dialog_response(GTK_DIALOG(dialog), strstr(text, "microphone")
+                                                ? GTK_RESPONSE_ACCEPT
+                                                : GTK_RESPONSE_CANCEL);
+    g_free(text);
+    return G_SOURCE_CONTINUE;
+}
+
+static gboolean media_mock(gpointer unused)
+{
+    (void)unused;
+    BzPane *p = bz_find_pane_by_label("main");
+    if (!p) return G_SOURCE_CONTINUE;
+    webkit_settings_set_enable_mock_capture_devices(
+        webkit_web_view_get_settings(p->view), TRUE);
+    return G_SOURCE_REMOVE;
+}
+
+/* `mode` is ask, headless or mirror. */
+static int run_media_test(const char *mode)
+{
+    static const char js[] =
+        "const ask = q => navigator.mediaDevices.getUserMedia(q).then("
+        "s => { s.getTracks().forEach(t => t.stop()); return 'yes'; }, e => e.name);"
+        "const both = Promise.all([ask({ audio: true }), ask({ audio: true })]);"
+        "return [...await both, await ask({ audio: true }), await ask({ video: true }),"
+        " await ask({ video: true }), await ask({ audio: true, video: true })];";
+    BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
+    register_common_assets();
+    cfg.title = "Recorder";
+    cfg.headless = !strcmp(mode, "headless");
+    if (!strcmp(mode, "mirror")) bezel_set_mirror(NULL);
+    bezel_set_window_options("{\"title\":\"Not the app's name\"}");
+    bezel_set_media_permissions(BEZEL_MEDIA_CAMERA | BEZEL_MEDIA_MICROPHONE);
+    g_idle_add_full(G_PRIORITY_HIGH, media_mock, NULL, NULL);
+    g_timeout_add(100, media_answer, NULL);
+    return bezel_run(&cfg, NULL, js, NULL, 15000);
+}
+
+/* ---- a thread that waits when the run ends ------------------------------ */
+
+static void *late_caller(void *arg)
+{
+    char *got = bezel_window_call("main", "state", NULL);
+    *(int *)arg = got && got[0] == 1;
+    bezel_free(got);
+    return NULL;
+}
+
+static gpointer g_late_call;
+
+static gboolean late_steps(gpointer arg)
+{
+    static pthread_t th;
+    int *refused = arg;
+    pthread_create(&th, NULL, late_caller, refused);
+    while (!g_late_call) {
+        g_mutex_lock(&bz.sync_mu);
+        if (bz.pending_sync) g_late_call = bz.pending_sync->data;
+        g_mutex_unlock(&bz.sync_mu);
+    }
+    bz_stop(0);
+    pthread_detach(th);
+    return G_SOURCE_REMOVE;
+}
+
+static int run_late_call_test(void)
+{
+    static int refused = -1;
+    register_common_assets();
+    BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
+    cfg.headless = 1;
+    g_timeout_add(100, late_steps, &refused);
+    int rc = bezel_run(&cfg, NULL, NULL, NULL, 10000);
+    for (int i = 0; i < 200 && refused < 0; i++) usleep(10000);
+    int left = g_main_context_find_source_by_user_data(NULL, g_late_call) != NULL;
+    printf("refused %d, left behind %d\n", refused, left);
+    return rc;
+}
+
 int main(int argc, char **argv)
 {
     if (argc >= 2 && !strcmp(argv[0], "single")) return run_single_test(argv[1], argv[0], FALSE);
     if (argc < 2) {
-        fprintf(stderr, "usage: desktop_linux <api|start|refuse|single|restart|restarts|origin-write|origin-read|tray-win>\n");
+        fprintf(stderr, "usage: desktop_linux <api|start|refuse|single|restart|restarts|origin-write|origin-read|tray-win|closing|quit-dialog|menu-order|media|late-call|resource>\n");
         return 2;
     }
     const char *mode = argv[1];
@@ -873,5 +1196,16 @@ int main(int argc, char **argv)
     if (!strcmp(mode, "origin-write")) return run_origin_test("write");
     if (!strcmp(mode, "origin-read")) return run_origin_test("read");
     if (!strcmp(mode, "tray-win")) return run_tray_windowed_test();
+    if (!strcmp(mode, "closing")) return run_closing_test(argv[2]);
+    if (!strcmp(mode, "quit-dialog")) return run_quit_dialog_test();
+    if (!strcmp(mode, "menu-order")) return run_menu_order_test();
+    if (!strcmp(mode, "media")) return run_media_test(argv[2]);
+    if (!strcmp(mode, "late-call")) return run_late_call_test();
+    if (!strcmp(mode, "resource")) {
+        char *path = bezel_resource_path(argv[2]);
+        puts(path ? path : "none");
+        bezel_free(path);
+        return 0;
+    }
     return 2;
 }

@@ -61,6 +61,7 @@ typedef struct BzPane {
     GtkWidget *menubar;
     WebKitWebView *view;
     WebKitUserContentManager *content;
+    char key[33]; /* starts every message of the top frame's bridge */
     GtkAccelGroup *accel;
     char *url;
     char *title;
@@ -124,6 +125,7 @@ typedef struct BzSyncCall {
     GCond cond;
     gboolean done;
     gboolean ran;
+    guint source; /* the idle source that will run it */
 } BzSyncCall;
 
 /* Optional libayatana-appindicator3 / libappindicator3 via dlopen. */
@@ -187,7 +189,6 @@ static struct {
     char *main_options_json;
     char *menu_options_json;
     gboolean menu_window_close;
-    GPtrArray *menu_order; /* char* */
     GPtrArray *menu_items; /* BzMenuSpec* */
     WebKitWebContext *web_context;
     GPtrArray *panes;      /* BzPane* */
@@ -196,6 +197,10 @@ static struct {
     BezelWindowHandler window_handler;
     void *window_ctx;
     uint32_t media_mask;
+    uint32_t media_asked;   /* devices the user was asked about */
+    uint32_t media_granted; /* and allowed, until the app ends */
+    GSList *media_queue;    /* WebKitPermissionRequest*, oldest first */
+    GtkWidget *media_dialog;
     BzTrayState tray;
     GMutex tray_mu;
     /* Single instance */
@@ -294,6 +299,22 @@ static GPtrArray *bz_read_cmdline(void)
     return arr;
 }
 
+/* $APPDIR if this program is inside it. A program started from another
+ * AppImage inherits that one's variables, which must not be used. */
+static char *bz_own_appdir(void)
+{
+    const char *env = getenv("APPDIR");
+    char *dir = env && env[0] == '/' ? realpath(env, NULL) : NULL;
+    char *exe = bz_self_exe();
+    size_t n = dir ? strlen(dir) : 0;
+    char *own = n > 1 && exe && !strncmp(exe, dir, n) && exe[n] == '/'
+                    ? g_strdup(dir)
+                    : NULL;
+    free(dir);
+    g_free(exe);
+    return own;
+}
+
 /* ---- main-thread dispatch ---------------------------------------------- */
 
 static gboolean bz_is_main_thread(void)
@@ -335,6 +356,9 @@ static void bz_abort_pending_sync(void)
 
     for (GSList *it = list; it; it = it->next) {
         BzSyncCall *call = it->data;
+        /* `call` is on the waiting thread's stack: a later run must not
+         * find it. */
+        g_source_remove(call->source);
         g_mutex_lock(&call->mu);
         call->done = TRUE;
         g_cond_signal(&call->cond);
@@ -370,7 +394,8 @@ static gboolean bz_on_main_sync(void (*fn)(void *), void *arg)
         return FALSE;
     }
     bz.pending_sync = g_slist_prepend(bz.pending_sync, &call);
-    g_idle_add_full(G_PRIORITY_HIGH_IDLE, bz_sync_trampoline, &call, NULL);
+    call.source = g_idle_add_full(G_PRIORITY_HIGH_IDLE, bz_sync_trampoline,
+                                  &call, NULL);
     g_mutex_unlock(&bz.sync_mu);
 
     g_mutex_lock(&call.mu);
@@ -768,13 +793,19 @@ static char *bz_take_data(uint32_t serial, const char *payload)
 
 /* ---- events ------------------------------------------------------------ */
 
+/* The app's handler may close any window: after this call, look a pane up
+ * again by its serial before using it. */
 static gboolean bz_notify(BzPane *pane, const char *event, const char *json,
                           gboolean page)
 {
     const char *payload = json ? json : "{}";
+    uint32_t serial = pane ? pane->serial : 0;
+    char *label = g_strdup(pane ? pane->label : "main");
     gboolean refused = bz.window_handler &&
-                       bz.window_handler(pane ? pane->label : "main", event,
-                                         payload, bz.window_ctx) != 0;
+                       bz.window_handler(label, event, payload,
+                                         bz.window_ctx) != 0;
+    g_free(label);
+    pane = bz_find_pane_by_serial(serial);
     if (page && !refused && !bz.stopping && pane && pane->view) {
         char evname[160];
         snprintf(evname, sizeof evname, "bezel:%s", event);
@@ -1231,6 +1262,13 @@ static void bz_on_message(WebKitUserContentManager *manager,
     }
     if (!jsc_value_is_string(value)) return;
     char *text = jsc_value_to_string(value);
+    size_t klen = strlen(pane->key);
+    if (strncmp(text, pane->key, klen)) {
+        g_printerr("bezel: dropped IPC message from untrusted subframe of %s\n",
+                   page);
+        g_free(text);
+        return;
+    }
 
     /* The page may close its own window: nothing of the pane after dispatch. */
     const char *prev_from = bezel__g.from;
@@ -1238,7 +1276,7 @@ static void bz_on_message(WebKitUserContentManager *manager,
     char *from = pane->is_main ? NULL : g_strdup(pane->label);
     bezel__g.from = from;
     bezel__g.serial = serial;
-    char *reply = bezel__dispatch(text);
+    char *reply = bezel__dispatch(text + klen);
     bezel__g.from = prev_from;
     bezel__g.serial = prev_serial;
     g_free(from);
@@ -1562,10 +1600,11 @@ static void bz_on_web_process_terminated(WebKitWebView *view,
     pane->crash_count = recent;
     gboolean recover = recent < 3;
     if (recover) pane->crash_times[pane->crash_count++] = now;
+    uint32_t serial = pane->serial;
     bz_notify(pane, "web-process-gone",
               recover ? "{\"recovered\":true}" : "{\"recovered\":false}",
               FALSE);
-    if (recover) webkit_web_view_reload(view);
+    if (recover && bz_find_pane_by_serial(serial)) webkit_web_view_reload(view);
 }
 
 static gboolean bz_on_script_dialog(WebKitWebView *view,
@@ -1586,30 +1625,94 @@ static gboolean bz_on_script_dialog(WebKitWebView *view,
     return TRUE;
 }
 
+static uint32_t bz_media_need(gpointer req)
+{
+    WebKitUserMediaPermissionRequest *um = req;
+    return (webkit_user_media_permission_is_for_audio_device(um)
+                ? BEZEL_MEDIA_MICROPHONE : 0) |
+           (webkit_user_media_permission_is_for_video_device(um)
+                ? BEZEL_MEDIA_CAMERA : 0);
+}
+
+static void bz_media_next(void);
+
+static void bz_media_answered(GtkDialog *dialog, int response, gpointer ask)
+{
+    if (!bz.stopping) {
+        bz.media_asked |= GPOINTER_TO_UINT(ask);
+        if (response == GTK_RESPONSE_ACCEPT)
+            bz.media_granted |= GPOINTER_TO_UINT(ask);
+    }
+    bz.media_dialog = NULL;
+    gtk_widget_destroy(GTK_WIDGET(dialog));
+    bz_media_next();
+}
+
+/* The system does not ask on Linux, so Bezel does: once for each device. The
+ * name is the app's own, not the window title, which a page can change. */
+static void bz_media_ask(BzPane *pane, uint32_t ask)
+{
+    const char *name = bz.cfg.title && *bz.cfg.title ? bz.cfg.title
+                                                     : g_get_application_name();
+    const char *what = ask == BEZEL_MEDIA_CAMERA ? "the camera"
+                       : ask == BEZEL_MEDIA_MICROPHONE
+                           ? "the microphone"
+                           : "the camera and the microphone";
+    bz.media_dialog = gtk_message_dialog_new(
+        GTK_WINDOW(pane->window), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION,
+        GTK_BUTTONS_NONE, "Allow \"%s\" to use %s?",
+        name ? name : "This app", what);
+    gtk_dialog_add_buttons(GTK_DIALOG(bz.media_dialog), "_Don't Allow",
+                           GTK_RESPONSE_CANCEL, "_Allow", GTK_RESPONSE_ACCEPT,
+                           NULL);
+    gtk_dialog_set_default_response(GTK_DIALOG(bz.media_dialog),
+                                    GTK_RESPONSE_CANCEL);
+    g_signal_connect(bz.media_dialog, "response", G_CALLBACK(bz_media_answered),
+                     GUINT_TO_POINTER(ask));
+    gtk_window_present(GTK_WINDOW(bz.media_dialog));
+}
+
+/* Answers the waiting requests, up to one that needs the user. */
+static void bz_media_next(void)
+{
+    while (bz.media_queue && !bz.media_dialog) {
+        gpointer req = bz.media_queue->data;
+        uint32_t need = bz_media_need(req);
+        BzPane *pane = bz_find_pane_by_serial(
+            GPOINTER_TO_UINT(g_object_get_data(req, "bezel-window")));
+        if (bz.stopping) pane = NULL;
+        if (pane && !(need & bz.media_asked & ~bz.media_granted) &&
+            (need & ~bz.media_asked)) {
+            bz_media_ask(pane, need & ~bz.media_asked);
+            return;
+        }
+        bz.media_queue = g_slist_remove(bz.media_queue, req);
+        if (pane && (need & bz.media_granted) == need)
+            webkit_permission_request_allow(req);
+        else
+            webkit_permission_request_deny(req);
+        g_object_unref(req);
+    }
+}
+
 static gboolean bz_on_permission_request(WebKitWebView *view,
                                          WebKitPermissionRequest *req,
                                          gpointer data)
 {
-    (void)data;
-    if (WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(req)) {
-        WebKitUserMediaPermissionRequest *um =
-            WEBKIT_USER_MEDIA_PERMISSION_REQUEST(req);
-        uint32_t need = 0;
-        if (webkit_user_media_permission_is_for_audio_device(um))
-            need |= BEZEL_MEDIA_MICROPHONE;
-        if (webkit_user_media_permission_is_for_video_device(um))
-            need |= BEZEL_MEDIA_CAMERA;
-        const char *uri = webkit_web_view_get_uri(view);
-        if (!bezel__g.headless && need &&
-            (bz.media_mask & need) == need && uri &&
-            bezel__origin_trusted(uri)) {
-            webkit_permission_request_allow(req);
-        } else {
-            webkit_permission_request_deny(req);
-        }
+    BzPane *pane = data;
+    const char *uri = webkit_web_view_get_uri(view);
+    uint32_t need =
+        WEBKIT_IS_USER_MEDIA_PERMISSION_REQUEST(req) ? bz_media_need(req) : 0;
+    /* A headless or mirror run has nobody to ask. */
+    if (!need || (bz.media_mask & need) != need || bezel__g.headless ||
+        bezel__g.mirror || !uri || !bezel__origin_trusted(uri)) {
+        webkit_permission_request_deny(req);
         return TRUE;
     }
-    webkit_permission_request_deny(req);
+    g_object_set_data(G_OBJECT(req), "bezel-window",
+                      GUINT_TO_POINTER(pane->serial));
+    bz.media_queue = g_slist_append(bz.media_queue, g_object_ref(req));
+    bz_media_next();
     return TRUE;
 }
 
@@ -1674,9 +1777,9 @@ static void bz_on_drag_leave(GtkWidget *widget, GdkDragContext *context,
     (void)time;
     BzPane *pane = data;
     if (!pane->file_drops || !pane->drag_entered) return;
-    bz_emit_drop_event(pane, "drag-leave", pane->drag_x, pane->drag_y, NULL);
     pane->drag_entered = FALSE;
     pane->drag_entering = FALSE;
+    bz_emit_drop_event(pane, "drag-leave", pane->drag_x, pane->drag_y, NULL);
     g_signal_stop_emission_by_name(widget, "drag-leave");
 }
 
@@ -1732,11 +1835,14 @@ static void bz_on_drag_data_received(GtkWidget *widget, GdkDragContext *context,
 
 /* ---- GTK window events & close/quit handling --------------------------- */
 
+/* FALSE also when the handler closed the window itself. */
 static gboolean bz_may_close(BzPane *pane)
 {
+    uint32_t serial = pane->serial;
     if (bz_notify(pane, "close-requested", "{}", pane->close_guard))
         return FALSE;
-    return !pane->close_guard;
+    pane = bz_find_pane_by_serial(serial);
+    return pane && !pane->close_guard;
 }
 
 static gboolean bz_request_quit(gboolean session)
@@ -1747,7 +1853,8 @@ static gboolean bz_request_quit(gboolean session)
                       session ? "{\"session\":true}" : "{\"session\":false}",
                       FALSE))
             return FALSE;
-        if (main_pane->close_guard) {
+        main_pane = bz_find_pane_by_label("main");
+        if (main_pane && main_pane->close_guard) {
             bz_notify(main_pane, "close-requested", "{}", TRUE);
             return FALSE;
         }
@@ -1780,6 +1887,7 @@ static gboolean bz_on_configure(GtkWidget *widget, GdkEventConfigure *ev,
     pane->y = y;
     pane->width = w;
     pane->height = h;
+    uint32_t serial = pane->serial;
     if (moved) {
         char buf[64];
         pane->last_sent_x = x;
@@ -1787,7 +1895,7 @@ static gboolean bz_on_configure(GtkWidget *widget, GdkEventConfigure *ev,
         snprintf(buf, sizeof buf, "{\"x\":%d,\"y\":%d}", x, y);
         bz_window_event(pane, "move", buf);
     }
-    if (resized) {
+    if (resized && (pane = bz_find_pane_by_serial(serial))) {
         char buf[64];
         pane->last_sent_w = w;
         pane->last_sent_h = h;
@@ -1988,10 +2096,25 @@ static WebKitWebView *bz_create_webview(BzPane *pane)
     webkit_user_content_manager_add_script(content, script);
     webkit_user_script_unref(script);
 
-    script = webkit_user_script_new(bezel__runtime_js,
+    /* WebKitGTK does not say which frame sent a message, and every frame can
+     * reach the handler. So the runtime, which only the top frame gets, runs
+     * with a stand-in for `window` that puts this window's key before each
+     * message. Nothing on the real `window` holds the key. */
+    bz_random_hex(pane->key, 16);
+    char *runtime = g_strconcat(
+        "(function(top){if(top.bezel)return;"
+        "var h=top.webkit.messageHandlers.bezel,"
+        "window={__bezelWindow:top.__bezelWindow,fetch:top.fetch.bind(top),"
+        "webkit:{messageHandlers:{bezel:{postMessage:function(s){"
+        "h.postMessage('", pane->key, "'+s)}}}}};\n", bezel__runtime_js,
+        "\nObject.defineProperty(top,'__bezel',{value:window.__bezel});"
+        "Object.defineProperty(top,'bezel',{value:window.bezel})})(window);",
+        NULL);
+    script = webkit_user_script_new(runtime,
                                     WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
                                     WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
                                     NULL, NULL);
+    g_free(runtime);
     webkit_user_content_manager_add_script(content, script);
     webkit_user_script_unref(script);
 
@@ -2644,6 +2767,36 @@ static void bz_menu_item_activate(GtkMenuItem *item, gpointer data)
     }
 }
 
+/* The menu titled `title` on `bar`, made on first use. */
+static GtkWidget *bz_menu_sub(GtkWidget *bar, char *title)
+{
+    GHashTable *menus = g_object_get_data(G_OBJECT(bar), "menus");
+    GtkWidget *sub = g_hash_table_lookup(menus, title);
+    if (!sub) {
+        GtkWidget *top = gtk_menu_item_new_with_label(title);
+        sub = gtk_menu_new();
+        gtk_menu_item_set_submenu(GTK_MENU_ITEM(top), sub);
+        gtk_menu_shell_append(GTK_MENU_SHELL(bar), top);
+        g_hash_table_insert(menus, title, sub);
+    }
+    return sub;
+}
+
+static gboolean bz_menu_order_cb(const char *val, const char *val_end,
+                                 void *bar)
+{
+    (void)val_end;
+    char *title = bezel__json_decode_string(val);
+    for (guint i = 0; title && i < bz.menu_items->len; i++) {
+        BzMenuSpec *sp = g_ptr_array_index(bz.menu_items, i);
+        if (strcmp(sp->menu, title)) continue;
+        bz_menu_sub(bar, sp->menu);
+        break;
+    }
+    free(title);
+    return TRUE;
+}
+
 static void bz_build_pane_menu(BzPane *pane)
 {
     if (!pane || bezel__g.headless || pane->frameless || pane->borderless ||
@@ -2657,21 +2810,20 @@ static void bz_build_pane_menu(BzPane *pane)
 
     GtkWidget *bar = gtk_menu_bar_new();
     GHashTable *menus = g_hash_table_new(g_str_hash, g_str_equal);
+    g_object_set_data(G_OBJECT(bar), "menus", menus);
+    /* The menus named in `order` first, then the others as they were added. */
+    char *order = bz_json_raw(bz.menu_options_json, "order");
+    bz_json_arr_each(order, bz_menu_order_cb, bar);
+    g_free(order);
     for (guint i = 0; i < bz.menu_items->len; i++) {
         BzMenuSpec *sp = g_ptr_array_index(bz.menu_items, i);
-        GtkWidget *sub = g_hash_table_lookup(menus, sp->menu);
-        if (!sub) {
-            GtkWidget *top = gtk_menu_item_new_with_label(sp->menu);
-            sub = gtk_menu_new();
-            gtk_menu_item_set_submenu(GTK_MENU_ITEM(top), sub);
-            gtk_menu_shell_append(GTK_MENU_SHELL(bar), top);
-            g_hash_table_insert(menus, sp->menu, sub);
-        }
+        GtkWidget *sub = bz_menu_sub(bar, sp->menu);
         GtkWidget *mi = gtk_menu_item_new_with_label(sp->title);
         g_signal_connect(mi, "activate", G_CALLBACK(bz_menu_item_activate),
                          sp->id);
         gtk_menu_shell_append(GTK_MENU_SHELL(sub), mi);
     }
+    g_object_set_data(G_OBJECT(bar), "menus", NULL);
     g_hash_table_destroy(menus);
     pane->menubar = bar;
     gtk_box_pack_start(GTK_BOX(pane->vbox), bar, FALSE, FALSE, 0);
@@ -3065,11 +3217,12 @@ static void bz_deliver_instances(void)
     BzPane *main_pane = bz_find_pane_by_label("main");
     if (!main_pane) return;
     gboolean page = (bezel__g.caps & BEZEL_CAP_EVENTS) != 0;
-    for (guint i = 0; i < bz.pending_instances->len; i++) {
-        const char *json = g_ptr_array_index(bz.pending_instances, i);
+    while (main_pane && bz.pending_instances->len) {
+        char *json = g_ptr_array_steal_index(bz.pending_instances, 0);
         bz_notify(main_pane, "second-instance", json, page);
+        g_free(json);
+        main_pane = bz_find_pane_by_label("main");
     }
-    g_ptr_array_set_size(bz.pending_instances, 0);
     if (!bezel__g.headless) bz_show_pane(main_pane, TRUE);
 }
 
@@ -3291,7 +3444,9 @@ int bezel_single_instance(const char *app_id, int argc, const char *const *argv)
 static void bz_relaunch(void)
 {
     /* An AppImage is mounted only while it runs: start the file itself. */
-    const char *image = getenv("APPIMAGE");
+    char *appdir = bz_own_appdir();
+    const char *image = appdir ? getenv("APPIMAGE") : NULL;
+    g_free(appdir);
     char *exe = image && image[0] == '/' && !access(image, X_OK)
                     ? g_strdup(image)
                     : bz_self_exe();
@@ -3361,6 +3516,13 @@ static void bz_stop(int code)
     bz.stopping = TRUE;
     bz.exit_code = code;
     bz_stop_instance_listener();
+    /* An open dialog runs its own loop, which gtk_main_quit does not end. */
+    GList *tops = gtk_window_list_toplevels();
+    g_list_foreach(tops, (GFunc)(void (*)(void))g_object_ref, NULL);
+    for (GList *it = tops; it; it = it->next)
+        if (GTK_IS_DIALOG(it->data))
+            gtk_dialog_response(GTK_DIALOG(it->data), GTK_RESPONSE_CANCEL);
+    g_list_free_full(tops, g_object_unref);
     gtk_main_quit();
 }
 
@@ -3535,29 +3697,16 @@ char *bezel_resource_path(const char *name)
         bezel__normalize_path(name, 0, norm, sizeof norm))
         return NULL;
 
-    /* 1. Explicit resource dir (set by AppRun to $APPDIR/usr/share/resources). */
-    const char *rdir = getenv("BEZEL_RESOURCE_DIR");
-    if (rdir && rdir[0] == '/') {
-        char *p = g_strdup_printf("%s%s", rdir, norm);
-        if (access(p, F_OK) == 0) {
-            char *out = bezel__strdup(p);
-            g_free(p);
-            return out;
-        }
-        g_free(p);
-    }
-    /* 2. AppImage $APPDIR/usr/share/resources. */
-    const char *appdir = getenv("APPDIR");
-    if (appdir && appdir[0] == '/') {
+    /* 1. This program's own AppImage. */
+    char *appdir = bz_own_appdir();
+    if (appdir) {
         char *p = g_strdup_printf("%s/usr/share/resources%s", appdir, norm);
-        if (access(p, F_OK) == 0) {
-            char *out = bezel__strdup(p);
-            g_free(p);
-            return out;
-        }
+        char *out = access(p, F_OK) == 0 ? bezel__strdup(p) : NULL;
         g_free(p);
+        g_free(appdir);
+        if (out) return out;
     }
-    /* 3. Relative to executable: ../share/resources or alongside executable. */
+    /* 2. Relative to executable: ../share/resources or alongside executable. */
     char *exe = bz_self_exe();
     if (exe) {
         char *dir = g_path_get_dirname(exe);
@@ -3687,20 +3836,25 @@ static gboolean bz_menu_opt_kv_cb(const char *key, const char *val,
     return FALSE;
 }
 
+static gboolean bz_menu_options_idle(gpointer json)
+{
+    gboolean win_close = TRUE;
+    if (json) bz_json_obj_each(json, bz_menu_opt_kv_cb, &win_close);
+    g_free(bz.menu_options_json);
+    bz.menu_options_json = json;
+    bz.menu_window_close = win_close;
+    if (bz.started) bz_rebuild_all_menus();
+    return G_SOURCE_REMOVE;
+}
+
 int bezel_set_menu_options(const char *json)
 {
-    if (!json) {
-        g_clear_pointer(&bz.menu_options_json, g_free);
-        bz.menu_window_close = TRUE;
-        g_clear_pointer(&bz.menu_order, g_ptr_array_unref);
-        return 0;
-    }
-    if (!bz_json_is_object(json)) return -1;
     gboolean win_close = TRUE;
-    if (!bz_json_obj_each(json, bz_menu_opt_kv_cb, &win_close)) return -1;
-    g_free(bz.menu_options_json);
-    bz.menu_options_json = g_strdup(json);
-    bz.menu_window_close = win_close;
+    if (json && (!bz_json_is_object(json) ||
+                 !bz_json_obj_each(json, bz_menu_opt_kv_cb, &win_close)))
+        return -1;
+    if (bz_is_main_thread()) bz_menu_options_idle(g_strdup(json));
+    else g_idle_add(bz_menu_options_idle, g_strdup(json));
     return 0;
 }
 
@@ -3969,10 +4123,16 @@ static void bz_dialog_start_at(GtkWidget *dialog, const char *path,
     }
 }
 
+static gboolean bz_dialog_accepted(GtkWidget *dialog)
+{
+    return !bz.stopping &&
+           gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT;
+}
+
 static char *bz_run_chooser_single(GtkWidget *dialog)
 {
     char *path = NULL;
-    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+    if (bz_dialog_accepted(dialog)) {
         char *name = gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(dialog));
         if (name) path = bezel__strdup(name);
         g_free(name);
@@ -4030,7 +4190,7 @@ static char *bz_dialog_open(const char *options_json)
     bz_dialog_start_at(dialog, def_path, FALSE);
 
     char *out = NULL;
-    if (gtk_dialog_run(GTK_DIALOG(dialog)) == GTK_RESPONSE_ACCEPT) {
+    if (bz_dialog_accepted(dialog)) {
         if (multi) {
             GSList *list = gtk_file_chooser_get_filenames(GTK_FILE_CHOOSER(dialog));
             BezelBuf b = { NULL, 0, 0, 0 };

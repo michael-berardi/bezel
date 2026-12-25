@@ -306,7 +306,8 @@ standard order (`File`, `Edit`, `View`, custom menus, `Window`, `Help`).
 `bezel_menu_add(menu, id, title, accelerator)` or `[menu] items` adds to them or
 makes new menus. `bezel_set_menu_options(json)` (or `[menu] window_close` and
 `order` in `bezel.toml`) lets an app omit `Window -> Close` (`{"windowClose":
-false}`) or set its own menu bar order (`{"order": [...]}`). Accelerators are
+false}`) or set its own menu bar order (`{"order": [...]}`; menus it does not
+name follow). Accelerators are
 `CmdOrCtrl`, `Shift`, `Alt`, `Ctrl` and one key (`T`, `,`, `Enter`, `Up`, `F5`,
 `Plus` ...). Choosing an item sends `bezel:menu` with `{id}` to the key window.
 A held shortcut fires once. A menu named `Help` goes last and is the app's help
@@ -365,6 +366,7 @@ stdin, stdout and stderr go along. A headless run restarts once at most.
   names the file.
 - `bezel.opener.openUrl` takes `{url}`.
 - The camera and microphone are refused without a prompt unless `media` allows
-  them; then the system asks as usual.
+  them; then the user is asked. On Linux the system does not ask, so Bezel does,
+  once for each device until the app ends.
 - If a window's web process dies, it is reloaded, at most three times a minute.
   A headless run with an eval or screenshot pending fails instead.

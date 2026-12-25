@@ -117,6 +117,57 @@ t=$("$tmp/desktop_linux" tray-win)
 [[ $t == '"main"' ]] || fail "tray-win: <$t>"
 echo "PASS windowed tray"
 
+# Freed memory is filled with 0xaa, so a use after free fails without ASan too.
+asan=()
+[[ ${BEZEL_NO_ASAN:-0} == 1 ]] || asan=(-fsanitize=address -fno-omit-frame-pointer)
+cc -g -O1 -Wall -Wextra -Werror -Wno-unused-parameter -Wno-overlength-strings -Iplatform \
+    ${asan[@]+"${asan[@]}"} -o "$tmp/desktop_asan" tests/linux/desktop_linux.c \
+    $(pkg-config --cflags --libs gtk+-3.0 webkit2gtk-4.1) -lpthread
+for last in quit-requested second-instance; do
+    got=$(ASAN_OPTIONS=detect_leaks=0 MALLOC_PERTURB_=85 "$tmp/desktop_asan" closing "$last" 2>"$tmp/closing.err") ||
+        { head -40 "$tmp/closing.err" >&2; fail "closing, $last"; }
+    [[ $got == "blur menu close-requested close drag-leave move web-process-gone $last " ]] || fail "closing: <$got>"
+done
+echo "PASS a window handler closes its own window: $got(${asan[*]:-no ASan})"
+
+got=$(timeout -k 1 30 "$tmp/desktop_linux" quit-dialog 2>"$tmp/dialog.err") || { cat "$tmp/dialog.err" >&2; fail "quit with open dialogs"; }
+[[ $got == "closed closed " ]] || fail "quit-dialog: <$got>"
+echo "PASS quitting closes two open file dialogs"
+
+got=$("$tmp/desktop_linux" menu-order)
+[[ $got == "Tools,Edit,File Tools,File,Edit File,Edit,Tools " ]] || fail "menu order: <$got>"
+echo "PASS menu order: $got"
+
+got=$("$tmp/desktop_linux" media ask)
+want='[Allow "Recorder" to use the microphone?] [Allow "Recorder" to use the camera?] ["yes","yes","yes","NotAllowedError","NotAllowedError","NotAllowedError"]'
+[[ $got == "$want" ]] || fail "media: <$got>"
+for quiet in headless mirror; do
+    got=$("$tmp/desktop_linux" media $quiet 2>"$tmp/media.err")
+    [[ $got != *Allow\ * && $got != *yes* ]] || fail "media $quiet: <$got>"
+done
+echo "PASS one question each for microphone and camera, none headless or in a mirror"
+
+got=$("$tmp/desktop_linux" late-call)
+[[ $got == "refused 1, left behind 0" ]] || fail "late call: <$got>"
+echo "PASS a waiting thread is refused at the end, and nothing of it stays queued"
+
+# Variables of another AppImage are not used; the program's own are.
+own="$tmp/own"; other="$tmp/other"
+for d in "$own" "$other"; do
+    mkdir -p "$d/usr/share/resources" "$d/usr/lib/app"
+    echo "$d" >"$d/usr/share/resources/who.txt"
+    printf '#!/bin/sh\necho "image %s"\n' "${d##*/}" >"$d/image"
+    chmod 755 "$d/image"
+done
+cp "$tmp/desktop_linux" "$own/usr/lib/app/"
+foreign=(env APPDIR="$other" BEZEL_RESOURCE_DIR="$other/usr/share/resources" APPIMAGE="$other/image")
+ours=(env APPDIR="$own" APPIMAGE="$own/image")
+got="$("${foreign[@]}" "$tmp/desktop_linux" resource who.txt) $("${ours[@]}" "$own/usr/lib/app/desktop_linux" resource who.txt)"
+[[ $got == "none $own/usr/share/resources/who.txt" ]] || fail "resource folder: <$got>"
+got="$("${foreign[@]}" "$tmp/desktop_linux" restart "$tmp/foreign.marker" | cat) $("${ours[@]}" "$own/usr/lib/app/desktop_linux" restart "$tmp/own.marker" | cat)"
+[[ $got == "restarted image own" ]] || fail "restart in an AppImage: <$got>"
+echo "PASS only the program's own AppImage gives resources and is restarted"
+
 echo "=== 4. Clack desktop bindings + Linux AppImage bundle ==="
 app="$tmp/app"
 mkdir -p "$app/web" "$app/bin" "$app/res/data" "$app/native"

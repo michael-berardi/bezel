@@ -49,7 +49,10 @@ own pages. Events named `bezel:*` come from native code only.
 
 **File paths, the camera and the microphone are opt-in.** Dropped file paths
 reach a window only if it was opened with `fileDrops`. Camera and microphone
-requests are refused unless the app allows them, and even then the system asks.
+requests are refused unless the app allows them, and even then the user is asked:
+by macOS, by the web view on Windows, and by Bezel itself on Linux, where nothing
+else asks. Bezel names the app and the device, asks once for each device, and
+keeps the answer until the app ends. A headless or mirror run refuses.
 
 **Single instance stays on the machine.** It uses a lock and a Unix socket
 (mode 0600) in the user's private cache directory. Both sides check that the
@@ -97,8 +100,10 @@ chosen or the check is switched off, and they reach nothing else.
 
 ## Known limits
 
-- Linux: the WebKitGTK 4.x API does not say which frame sent a script message,
-  so the trust check uses the main-frame URL. Keep the default policy, which
+- Linux: the WebKitGTK 4.x API does not say which frame sent a script message.
+  Each window therefore has a random key that only the bridge in its top frame
+  knows, and a message without it is dropped. The question about the camera and
+  microphone cannot tell frames apart either. Keep the default policy, which
   blocks foreign frames, unless you trust what you embed. Response headers,
   including the policy, need WebKitGTK 2.36 or later.
 - Windows: needs WebView2 Runtime 110 or later for custom scheme registration.
