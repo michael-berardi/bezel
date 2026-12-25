@@ -21,9 +21,13 @@ Section "Install"
     Delete "$INSTDIR\@EXE@"
     IfErrors 0 copy_files
     IntOp $0 $0 + 1
-    IntCmp $0 40 copy_files 0 copy_files
+    IntCmp $0 40 still_open 0 still_open
     Sleep 250
     Goto wait_old
+  still_open:
+    ; Half of an update is worse than none.
+    SetErrorLevel 3
+    Abort "@NAME@ is still running. Quit it and start this again."
   copy_files:
   File /r "@STAGE@\*.*"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -58,15 +62,18 @@ Section "Uninstall"
     Delete "$INSTDIR\@EXE@"
     IfErrors 0 do_uninst
     IntOp $0 $0 + 1
-    IntCmp $0 40 do_uninst 0 do_uninst
+    IntCmp $0 40 still_open 0 still_open
     Sleep 250
     Goto wait_uninst
+  still_open:
+    SetErrorLevel 3
+    Abort "@NAME@ is still running. Quit it and start this again."
   do_uninst:
   Delete "$SMPROGRAMS\@NAME@\@NAME@.lnk"
   RMDir "$SMPROGRAMS\@NAME@"
-  RMDir /r "$INSTDIR\resources"
+  ; Only what was installed: the folder may hold files of the user.
+@REMOVE@
   Delete "$INSTDIR\Uninstall.exe"
-  Delete "$INSTDIR\*.*"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\@ID@"
 SectionEnd

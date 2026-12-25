@@ -4,7 +4,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-WORK="${BEZEL_WIN_WORK:-${TMPDIR:-/tmp}/bezel-windows-tests}"
+WORK="${BEZEL_WIN_WORK:-$ROOT/build/windows-tests}"
 CC="${MINGW_CC:-x86_64-w64-mingw32-gcc}"
 CLACK="${CLACK:-$(command -v clack || true)}"
 CLACK_RUNTIME="${CLACK_RUNTIME:-$(dirname "$CLACK")/../runtime}"
@@ -172,9 +172,22 @@ docker run --rm --name "bezel-windows-test-$$" \
             echo "$MAN2" | grep -q "name.:.BezelWinSample"
             echo "PASS NSIS silent /S install, resources, Start Menu .lnk, HKCU Uninstall key, and installed exe verified"
 
+            # A file of the user stays; a program that is open is not half replaced.
+            echo mine > "$APP_DIR/notes.txt"; echo mine > "$APP_DIR/resources/notes.txt"
+            "$W64" /work/test_win_native.exe --hold "C:\users\root\AppData\Local\BezelWinSample\BezelWinSample.exe" 60 &
+            HOLDER=$!
+            sleep 3
+            set +e; timeout 120 wine /work/BezelWinSample-1.2.3-setup.exe /S; HELD=$?; set -e
+            [ "$HELD" = 3 ] || { echo "FAIL: an update over an open program says $HELD"; exit 1; }
+            "$W64" taskkill /f /im test_win_native.exe >/dev/null 2>&1 || true; wait $HOLDER || true
+            echo "PASS NSIS refuses to update a program that is open"
+
             timeout 120 wine "$APP_DIR/Uninstall.exe" /S
             for _ in $(seq 1 30); do [ ! -f "$APP_DIR/BezelWinSample.exe" ] && break; sleep 0.2; done
             test ! -f "$APP_DIR/BezelWinSample.exe"
+            for _ in $(seq 1 30); do [ ! -f "$APP_DIR/Uninstall.exe" ] && break; sleep 0.2; done
+            test ! -f "$APP_DIR/resources/hello.txt"; test ! -f "$APP_DIR/Uninstall.exe"
+            test -f "$APP_DIR/notes.txt"; test -f "$APP_DIR/resources/notes.txt"
             test ! -f "$SM_LNK"
             if "$W64" reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.example.bezelwinsample" >/dev/null 2>&1; then
                 echo "FAIL: Uninstall registry key still present"

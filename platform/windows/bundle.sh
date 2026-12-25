@@ -112,11 +112,24 @@ nsis)
         esac
     fi
 
+    # What the uninstaller deletes, file by file, and then the folders that are empty.
+    REMOVE="$(python3 - "$STAGE" << 'PY'
+import os, sys
+files, folders = [], []
+for at, inner, names in os.walk(sys.argv[1], followlinks=True):
+    rel = os.path.relpath(at, sys.argv[1])
+    files += [os.path.normpath(os.path.join(rel, n)) for n in names]
+    if rel != ".": folders.append(rel)
+quoted = lambda p: '"$INSTDIR\\' + p.replace("$", "$$").replace("/", "\\") + '"'
+print("\n".join(["  Delete " + quoted(p) for p in sorted(files)] + ["  RMDir " + quoted(p) for p in sorted(folders, reverse=True)]))
+PY
+)"
+
     SETUP="$WORK/setup.exe"
     subst "$SDK/platform/windows/installer.nsi.in" "$WORK/installer.nsi" \
         "@NAME@=$NAME" "@OUT@=$SETUP" "@ID@=$ID" "@EXE@=$EXE" \
         "@STAGE@=$STAGE" "@VERSION@=$VER" "@PUBLISHER@=$PUB" \
-        "@ICON_LINE@=$ICON_LINE"
+        "@ICON_LINE@=$ICON_LINE" "@REMOVE@=$REMOVE"
 
     "${MAKENSIS:-makensis}" -V2 "$WORK/installer.nsi"
     mv -f "$SETUP" "$OUT"

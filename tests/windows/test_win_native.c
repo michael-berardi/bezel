@@ -672,5 +672,12 @@ int main(int argc, char **argv)
         return run_wv2_loader_test();
     if (argc >= 3 && !strcmp(argv[1], "--restart-test"))
         return run_restart_test(argv[2]);
+    if (argc >= 4 && !strcmp(argv[1], "--hold")) { /* a file in use, as a program that runs */
+        HANDLE f = CreateFileA(argv[2], GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
+        if (f == INVALID_HANDLE_VALUE) return 1;
+        Sleep((DWORD)atoi(argv[3]) * 1000);
+        CloseHandle(f);
+        return 0;
+    }
     return run_native_suite();
 }
