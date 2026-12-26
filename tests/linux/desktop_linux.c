@@ -745,22 +745,27 @@ static int on_single_event(const char *label, const char *event,
     return 0;
 }
 
-static int run_single_test(const char *app_id, const char *self_exe,
-                           gboolean spawn_second)
+/* The second process: argv is what it hands over, "single" first. It is told
+ * apart by a flag because Rosetta loses a custom argv[0]. */
+static int run_second_instance(int argc, char **argv)
+{
+    if (argc < 2) return 2;
+    return bezel_single_instance(argv[1], argc, (const char *const *)argv) != 0;
+}
+
+static int run_single_test(const char *app_id, const char *self_exe)
 {
     register_common_assets();
     int first = bezel_single_instance(app_id, 0, NULL);
     if (!first) return 0;
     assert(first == 1);
     bezel_set_window_handler(on_single_event, NULL);
-    if (spawn_second) {
-        pid_t child = fork();
-        if (child == 0) {
-            usleep(200000);
-            execl(self_exe, "single", app_id, "--open", "a file \"x\".txt",
-                  (char *)NULL);
-            _exit(127);
-        }
+    pid_t child = fork();
+    if (child == 0) {
+        usleep(200000);
+        execl(self_exe, self_exe, "--second-instance", "single", app_id,
+              "--open", "a file \"x\".txt", (char *)NULL);
+        _exit(127);
     }
     BezelWindowConfig cfg = BEZEL_WINDOW_CONFIG_DEFAULT;
     cfg.headless = 1;
@@ -1161,7 +1166,6 @@ static int run_late_call_test(void)
 
 int main(int argc, char **argv)
 {
-    if (argc >= 2 && !strcmp(argv[0], "single")) return run_single_test(argv[1], argv[0], FALSE);
     if (argc < 2) {
         fprintf(stderr, "usage: desktop_linux <api|start|refuse|single|restart|restarts|origin-write|origin-read|tray-win|closing|quit-dialog|menu-order|media|late-call|resource>\n");
         return 2;
@@ -1185,12 +1189,9 @@ int main(int argc, char **argv)
     }
     if (!strcmp(mode, "start")) return run_start_test();
     if (!strcmp(mode, "refuse")) return run_refuse_test();
-    if (!strcmp(mode, "single")) {
-        /* Second process invoked with argv[0] == "single" and argv[1] == app_id */
-        gboolean is_second = !strcmp(argv[0], "single");
-        return run_single_test(is_second ? argv[1] : argv[2], argv[0],
-                               !is_second);
-    }
+    if (!strcmp(mode, "single")) return run_single_test(argv[2], argv[0]);
+    if (!strcmp(mode, "--second-instance"))
+        return run_second_instance(argc - 2, argv + 2);
     if (!strcmp(mode, "restart")) return run_restart_test(argv[2]);
     if (!strcmp(mode, "restarts")) return run_restarts_cap_test(argv[2]);
     if (!strcmp(mode, "origin-write")) return run_origin_test("write");
