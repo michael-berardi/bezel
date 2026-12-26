@@ -146,8 +146,65 @@ else
     echo "SKIP Clack+Bezel Windows bundle build (need build/bezel and $CLACK)"
 fi
 
-echo "=== 4. Run Windows verification suite in Wine (headless Xvfb) ==="
-docker run --rm --name "bezel-windows-test-$$" \
+# BEZEL_WIN_RUNNER=wine (default) is the whole suite in the Wine container. The
+# setup programs are 32-bit, so its runtime has to run i386: Docker does, Linack
+# does not. BEZEL_WIN_RUNNER=picosoft runs what it can of the 64-bit checks
+# without a container and never reports the suite as passed.
+WIN_RUNNER="${BEZEL_WIN_RUNNER:-wine}"
+case "$WIN_RUNNER" in
+wine) ;;
+picosoft)
+    echo "=== 4. Run 64-bit Win32 checks via PicoSoft (headless) ==="
+    BOTTLE="${BEZEL_WIN_BOTTLE:-bezel-tests}"
+    picosoft bottle inspect "$BOTTLE" >/dev/null 2>&1 || picosoft bottle create "$BOTTLE"
+    FAILED=0
+    pico() { picosoft run --headless --bottle "$BOTTLE" --timeout 120000 "$@"; }
+    check() { # <name> <command...>
+        local name="$1"
+        shift
+        if "$@"; then echo "PASS $name (PicoSoft)"; else echo "FAIL $name (PicoSoft)"; FAILED=$((FAILED + 1)); fi
+    }
+    missing_webview2() {
+        local out rc=0
+        out=$(pico "$WORK/bezel_selftest.exe" "$(picosoft path --bottle "$BOTTLE" "$WORK/selftest_out")" 2>&1) || rc=$?
+        echo "$out"
+        [ "$rc" = 1 ] && grep -q "https://developer.microsoft.com/en-us/microsoft-edge/webview2/" <<<"$out"
+    }
+    restart() {
+        rm -f "$WORK/restart.ok"
+        pico "$WORK/test_win_native.exe" --restart-test "$(picosoft path --bottle "$BOTTLE" "$WORK/restart.ok")" || return 1
+        for _ in $(seq 1 50); do [ -f "$WORK/restart.ok" ] && break; sleep 0.1; done
+        grep -q "restarted-ok" "$WORK/restart.ok"
+    }
+    manifest() {
+        local man
+        man=$(pico "$WORK/BezelWinSample-plain.exe" --manifest) || return 1
+        grep -q "name.:.BezelWinSample" <<<"$man" && grep -q "os.:.windows" <<<"$man" && grep -q "arch.:.x86_64" <<<"$man"
+    }
+    check "native Win32 suite" pico "$WORK/test_win_native.exe"
+    for mode in --si-test --si-squat --si-stall --windows; do
+        check "native Win32 $mode" pico "$WORK/test_win_native.exe" "$mode"
+    done
+    check "restart" restart
+    check "missing WebView2 error" missing_webview2
+    if [ "$HAS_CLACK_WIN" = "1" ]; then check "Clack+Bezel --manifest" manifest; fi
+    echo "NOT RUN: WebView2 registry and COM (4e), setup.sh and NSIS install/uninstall (32-bit)"
+    echo "WINDOWS TESTS INCOMPLETE (picosoft): $FAILED failed; run BEZEL_WIN_RUNNER=wine for the whole suite"
+    if [ "$FAILED" -gt 0 ]; then exit 1; fi
+    exit 3
+    ;;
+*)
+    echo "FAIL: unknown BEZEL_WIN_RUNNER: $WIN_RUNNER (wine or picosoft)" >&2
+    exit 2
+    ;;
+esac
+CTR="${BEZEL_CONTAINER_CMD:-docker}"
+if [[ ${CTR##*/} == linack ]]; then
+    echo "FAIL: Linack cannot run the 32-bit setup programs; use Docker for BEZEL_WIN_RUNNER=wine" >&2
+    exit 2
+fi
+echo "=== 4. Run Windows verification suite in $CTR (headless Xvfb) ==="
+"$CTR" run --rm --name "bezel-windows-test-$$" \
     --platform linux/amd64 \
     -v "$WORK:/work" \
     --tmpfs /small:size=600k \
