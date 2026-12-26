@@ -1,0 +1,7 @@
+#!/bin/sh
+# Test only: lets this disposable microVM run i386 programs, then runs the command.
+set -e
+B=/proc/sys/fs/binfmt_misc
+[ -e $B/register ] || mount -t binfmt_misc binfmt_misc $B
+[ -e $B/bezel-i386 ] || printf '%s' ':bezel-i386:M::\x7fELF\x01\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x03\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/opt/i386/usr/bin/qemu-i386:OCF' > $B/register
+exec "$@"
