@@ -128,7 +128,7 @@ See [Desktop features](desktop.md). For a signed `.app`, an AppImage or a Window
 
 Measured on `macOS 27.0.1 arm64` (18 cores) on 2026-12-25 with [`bench/run_bench.sh --tauri`](../bench/run_bench.sh). Every sample is in [`bench/results/apple-silicon-arm64.json`](../bench/results/apple-silicon-arm64.json). Timings are medians, with the range in brackets. Speedups are rounded down.
 
-| Metric | **Bezel 0.7.0 (Clack 0.9.0)** | **Tauri 2.13.1 (stock starter)** | **Result** |
+| Metric | **Bezel 0.7.0 (Clack 0.9.0)** | **Tauri 2.13.1 (stock starter)** | **Result** <!-- audit: older clack --> |
 |---|---:|---:|---|
 | First release build, empty cache | **1.51 s** *(1.51–1.93 s, n=3)* | 65.1 s *(64.72–66.05 s, n=3)* | **42× faster** |
 | Release rebuild after a page edit | **1.62 s** *(1.48–1.70 s, n=5)* | 45.3 s *(44.47–46.15 s, n=5)* | **27× faster** |
