@@ -146,15 +146,19 @@ else
     echo "SKIP Clack+Bezel Windows bundle build (need build/bezel and $CLACK)"
 fi
 
-# BEZEL_WIN_RUNNER=wine (default) is the whole suite in the Wine container. The
+# BEZEL_WIN_RUNNER=wine is the whole suite in the Wine container. The
 # setup programs are 32-bit, so its runtime has to run i386: Docker does, Linack
 # does not. BEZEL_WIN_RUNNER=picosoft runs what it can of the 64-bit checks
 # without a container and never reports the suite as passed.
-WIN_RUNNER="${BEZEL_WIN_RUNNER:-wine}"
+WIN_RUNNER="${BEZEL_WIN_RUNNER:-}"
+if [[ -z $WIN_RUNNER ]]; then
+    if command -v picosoft >/dev/null 2>&1; then WIN_RUNNER=picosoft; else WIN_RUNNER=wine; fi
+fi
 case "$WIN_RUNNER" in
 wine) ;;
 picosoft)
     echo "=== 4. Run 64-bit Win32 checks via PicoSoft (headless) ==="
+    export PICOSOFT_HOME="$WORK/picosoft" PICOSOFT_NO_UPDATE_CHECK=1
     BOTTLE="${BEZEL_WIN_BOTTLE:-bezel-tests}"
     picosoft bottle inspect "$BOTTLE" >/dev/null 2>&1 || picosoft bottle create "$BOTTLE"
     FAILED=0

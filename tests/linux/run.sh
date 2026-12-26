@@ -4,13 +4,13 @@
 # Runs directly on Linux. Elsewhere it runs in Linack or Docker: in the image
 # `bezel-linux` (`docker build -t bezel-linux tests/linux`, with clack.tar there),
 # or with Linack in ubuntu:22.04, installing from BEZEL_CLACK_TAR.
-# On Apple silicon, Linack's x86-64 programs lose a custom argv[0], so the
-# single instance check fails there; BEZEL_LINUX_PLATFORM=linux/arm64 passes it.
+# Choose BEZEL_LINUX_PLATFORM=linux/amd64 for x86-64 tests on Apple silicon.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 
 if [[ $(uname -s) != Linux ]]; then
     PLAT="${BEZEL_LINUX_PLATFORM:-linux/amd64}"
+    if [[ -z ${BEZEL_LINUX_PLATFORM:-} && $(uname -m) == arm64 ]]; then PLAT=linux/arm64; fi
     IMG="${BEZEL_LINUX_IMAGE:-bezel-linux}"
     EXTRA_ENV=()
     # Rosetta 2 x86_64 emulation has a tighter virtual-address ceiling than native
@@ -21,8 +21,7 @@ if [[ $(uname -s) != Linux ]]; then
     CTR="${BEZEL_LINUX_RUNTIME:-$(command -v linack || command -v docker)}"
     inner='cp -a /work /tmp/bezel && cd /tmp/bezel && rm -rf build .clack-out && ./tests/linux/run.sh'
     RUN=("$CTR" run --rm --platform "$PLAT" ${EXTRA_ENV[@]+"${EXTRA_ENV[@]}"} -v "$ROOT:/work:ro")
-    # Linack cannot commit an image with this many files, so without one the
-    # packages are installed in the test container itself.
+    # A source archive also works without a prebuilt image.
     if [[ ${CTR##*/} == linack ]]; then
         RUN+=(--cpus "${BEZEL_LINUX_CPUS:-6}" --memory "${BEZEL_LINUX_MEMORY:-8G}")
         if [[ -n ${BEZEL_LINUX_PROFILE:-} ]]; then RUN+=(--profile "$BEZEL_LINUX_PROFILE"); fi
