@@ -237,7 +237,8 @@ as `value` and `state`, and `state` reports `material`.
 
 `trafficLightPosition: {x, y}` moves the window buttons: `x` is the left edge of
 the close button, and the title bar becomes `y` taller than a button (the count
-Tauri uses, so an app keeps its numbers). `state` reports `windowButtons`.
+Tauri uses, so an app keeps its numbers), with the buttons centered vertically
+inside it. `state` reports `windowButtons`.
 
 The main window's can be set in `bezel.toml`:
 

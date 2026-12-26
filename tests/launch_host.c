@@ -72,7 +72,7 @@ int main(int argc, char **argv)
     static const char buttons[] = "<!doctype html><style>body{background:#204060;color:#fff}</style>Buttons<script>"
         "const w=(o,a)=>bezel.invoke('bezel.window.'+o,a),seen=[];"
         "const look=async()=>{await new Promise(r=>setTimeout(r,250));const b=(await w('state')).windowButtons;"
-        "seen.push(!!b&&b.x===14&&b.barHeight===b.height+25)};(async()=>{"
+        "seen.push(!!b&&b.x===14&&b.barHeight===b.height+25&&Math.abs(b.y-(b.barHeight-b.height)/2)<=1)};(async()=>{"
         "await look();await w('setSize',{width:700,height:500});await look();"
         "await w('setTitle',{title:'x'});await look();await w('setTheme',{value:'light'});await look();"
         "await w('setVibrancy',{value:'sidebar'});await w('focus');await look();"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.2 - 2026-12-26
+
+- macOS: `trafficLightPosition` now centers the standard window buttons vertically inside the resized title bar instead of leaving them pinned near the top on macOS 27.
+
 ## 0.7.1 - 2026-12-25
 
 - Rebuilt on Clack 0.10.0, which is now needed. Bezel works as before.

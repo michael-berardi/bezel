@@ -177,6 +177,13 @@ static NSString *native_checks(void)
     BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @14, @"y" : @25 } });
     CHECK(NSMinX(close.frame) == 14 && NSMinX(mini.frame) == 14 + step);
     CHECK(NSHeight(close.superview.superview.frame) == NSHeight(close.frame) + 25);
+    CGFloat scale = w.backingScaleFactor > 0 ? w.backingScaleFactor : 1.0;
+    CGFloat centered_y = floor((NSHeight(close.superview.bounds) - NSHeight(close.frame)) * scale / 2.0) / scale;
+    CHECK(NSMinY(close.frame) == centered_y && NSMinY(mini.frame) == centered_y);
+    /* Simulate AppKit pinning buttons near the top of the taller title bar */
+    [close setFrameOrigin:NSMakePoint(9, NSHeight(close.superview.bounds) - NSHeight(close.frame) - 9)];
+    BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @14, @"y" : @25 } });
+    CHECK(NSMinX(close.frame) == 14 && NSMinY(close.frame) == centered_y);
 
     BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @1e300, @"y" : @-1e300 } });
     CHECK(NSMinX(close.frame) == 1000); /* a page may send any number */

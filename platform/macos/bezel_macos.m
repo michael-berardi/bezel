@@ -443,16 +443,18 @@ static BOOL BZWantsMaterial(NSDictionary *o, BOOL fallback)
 
 /* Puts the window buttons `trafficLightPosition` {x, y} from the top left: x is
  * the left edge of the close button, and the title bar is y taller than a
- * button (as other shells count it, so an app keeps its numbers). AppKit lays
- * them out again now and then; BezelApp watches the frames and calls this
- * again, so it moves only what is out of place. */
+ * button (as other shells count it, so an app keeps its numbers), with the
+ * buttons centered vertically inside it. AppKit lays them out again now and
+ * then (and on newer macOS pins them near the top of the taller bar); BezelApp
+ * watches the frames and calls this again, moving only what is out of place. */
 static void BZPlaceButtons(NSWindow *w, NSDictionary *options)
 {
     NSDictionary *at = options[@"trafficLightPosition"];
     NSButton *close = [w standardWindowButton:NSWindowCloseButton];
     NSButton *mini = [w standardWindowButton:NSWindowMiniaturizeButton];
     NSButton *zoom = [w standardWindowButton:NSWindowZoomButton];
-    NSView *bar = close.superview.superview;
+    NSView *sv = close.superview;
+    NSView *bar = sv.superview;
     if (![at isKindOfClass:NSDictionary.class] || !close || !mini || !zoom ||
         !bar || (w.styleMask & NSWindowStyleMaskFullScreen))
         return;
@@ -464,11 +466,15 @@ static void BZPlaceButtons(NSWindow *w, NSDictionary *options)
     frame.size.height = NSHeight(close.frame) + y;
     frame.origin.y = NSHeight(w.frame) - frame.size.height;
     if (!NSEqualRects(bar.frame, frame)) bar.frame = frame;
+    NSRect svFrame = NSMakeRect(0, 0, NSWidth(bar.bounds), NSHeight(bar.bounds));
+    if (!NSEqualRects(sv.frame, svFrame)) sv.frame = svFrame;
+    CGFloat scale = w.backingScaleFactor > 0 ? w.backingScaleFactor : 1.0;
     int i = 0;
     for (NSButton *button in @[ close, mini, zoom ]) {
         CGFloat at_x = x + step * i++;
-        if (NSMinX(button.frame) != at_x)
-            [button setFrameOrigin:NSMakePoint(at_x, NSMinY(button.frame))];
+        CGFloat at_y = floor((NSHeight(sv.bounds) - NSHeight(button.frame)) * scale / 2.0) / scale;
+        if (NSMinX(button.frame) != at_x || NSMinY(button.frame) != at_y)
+            [button setFrameOrigin:NSMakePoint(at_x, at_y)];
     }
 }
 
