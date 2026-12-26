@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.1 - 2026-12-25
+
+- Rebuilt on Clack 0.10.0, which is now needed. Bezel works as before.
+- The published comparison with Tauri 2 was measured on Bezel 0.7.0 with Clack 0.9.0 and has not been measured again.
+
 ## 0.7.0 - 2026-12-25
 
 Bezel apps run on Linux and Windows as they do on the Mac. Clack 0.9.0 is needed.
