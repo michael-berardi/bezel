@@ -1,30 +1,39 @@
 # Bezel
 
-Bezel turns a web page and a little code in [Clack](https://github.com/michael-berardi/clack), a small programming language, into a small, fast app for Mac, Linux and Windows.
+Build native desktop apps at web speed — in kilobytes, not megabytes.
 
-[Website](https://paretocybernetics.com/projects/bezel/) · [Guide](docs/guide.md) · [Releases](https://github.com/michael-berardi/bezel/releases) · [Changelog](CHANGELOG.md)
+**1.5-second first builds** vs. 65 seconds in Tauri 2 (**43× faster**). **371 KB binaries** vs. 4.0 MB in Tauri (**11× smaller**) and 100+ MB in Electron. **Zero megabytes** of build debris left behind.
 
-Your app uses the web view that is already part of the system, so there is no browser to ship with it. The starter app is one program of about 370 KB. Its first build takes seconds instead of minutes, and its window is on screen in a little more than half the time of the same app in Tauri 2. [Good Night](https://github.com/michael-berardi/goodnight) and [Skribi](https://github.com/michael-berardi/skribi) are built with Bezel.
+[Website](https://paretocybernetics.com/projects/bezel/) · [Benchmarks](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64) · [Guide](docs/guide.md) · [App Bundles](docs/bundle.md) · [Releases](https://github.com/michael-berardi/bezel/releases) · [Changelog](CHANGELOG.md)
 
-## Compared with Tauri 2
+Bezel combines standard HTML/CSS/JS with native [Clack](https://github.com/michael-berardi/clack) backend code and the OS webview already on your users' machines — macOS WebKit, Linux WebKitGTK, and Windows WebView2. No bundled Chromium, no Rust compile wall, and no local HTTP server. [Clackium](https://github.com/michael-berardi/clackium), [Skribi](https://github.com/michael-berardi/skribi), and [Good Night](https://github.com/michael-berardi/goodnight) ship on Bezel.
 
-Both apps show the same page and were built from their official starters on the same Mac.
+## Benchmarks: Bezel vs. Tauri 2
 
-| | Bezel 0.7.0 | Tauri 2.13.1 |
-|---|---:|---:|
-| Window on screen | 113 ms | 202 ms |
-| First text on the page | 290 ms | 279 ms |
-| First build | 1.5 s | 65 s |
-| Build after a change | 1.6 s | 45.3 s |
-| Program size | 371 KB | 4.0 MB |
-| Build files left in the project | none | 990 MB |
-| Memory just after the start | 87.2 MB | 81.0 MB |
+Identical starter page built from each framework's official template on Apple silicon (December 25, 2026):
 
-Measured on one Apple silicon Mac on December 25, 2026. Bezel opens the window first, in the color of your page, and the text follows. The small difference in first text is within the noise. Memory is measured three seconds after the start; after ten, both use about 80 MB. [Method and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
+| Metric | Bezel 0.7.0 | Tauri 2.13.1 | Advantage |
+|---|---:|---:|---:|
+| First build | **1.5 s** | 65 s | **43× faster** |
+| Incremental rebuild | **1.6 s** | 45.3 s | **28× faster** |
+| Window on screen | **113 ms** | 202 ms | **1.8× faster** |
+| Binary size | **371 KB** | 4.0 MB | **11× smaller** |
+| Build debris left in project | **0 MB** | 990 MB | **Zero bloat** |
+
+First painted text is within measurement noise (290 ms vs. 279 ms), and steady-state memory settles around ~80 MB for both after 10 seconds (87.2 MB vs. 81.0 MB at 3 s). [Full methodology and every sample](docs/guide.md#measured-benchmarks-bezel-vs-tauri-2-apple-silicon-arm64)
+
+## Why Bezel
+
+- **Deny-by-default permissions:** Filesystem, clipboard, and system dialog APIs stay disabled until you explicitly allow them in `bezel.toml`. [Permissions reference](docs/guide.md#example-bezeltoml)
+- **Single-binary asset embedding:** Your UI is compiled straight into the executable. Zero open localhost ports, zero asset directory sprawl.
+- **Native packaging on three platforms:** Generate signed macOS `.app` bundles, Linux AppImages, and Windows 10/11 installers with icons and metadata from a few manifest lines. [Packaging guide](docs/bundle.md)
+- **Built-in headless automation:** Open your app offscreen, execute JavaScript, and capture PNG screenshots from CI or coding agents without touching the user's desktop.
+- **Effect-denied Mirror testing:** Run `bezel mirror` to spin up a hidden twin that blocks file and clipboard mutations while verifying UI changes and screenshots. [Mirror guide](docs/guide.md#mirror-a-disposable-effect-denied-twin)
+- **Two-line update notifications:** Add an anonymous daily release check and in-app update link straight from `bezel.toml`. [Update contract](docs/updates.md#a-notice-in-your-app)
 
 ## Install
 
-You need a Mac with Apple's Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.10.0 or newer, with `~/.local/bin` on your PATH.
+Requires macOS with Apple Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.10.0+ with `~/.local/bin` on `PATH`.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git
@@ -32,7 +41,7 @@ cd bezel
 make install PREFIX="$HOME/.local"
 ```
 
-Apps for Linux (GTK 3 and WebKitGTK) are AppImages, those for Windows 10 and 11 (WebView2) have a setup program. [Other ways to install](docs/guide.md#quick-start)
+Linux (GTK 3 + WebKitGTK AppImage) and Windows 10/11 (WebView2 installer) targets are supported. [Cross-platform install details](docs/guide.md#quick-start)
 
 ## First app
 
@@ -42,33 +51,24 @@ bezel run myapp
 bezel build --release -o myapp_bin myapp
 ```
 
-The first command makes a folder with a web page and a settings file. The second opens it in a window. The third makes the finished program.
+`bezel new` scaffolds your UI and manifest, `bezel run` opens the native window in under two seconds, and `bezel build --release` compiles a standalone native executable.
 
-## What it does
-
-- **You decide what a page can do.** Bezel's commands for files, the clipboard and dialogs are off until you list them in the settings file. [Permissions](docs/guide.md#example-bezeltoml)
-- **Keeps everything inside.** Your page is stored in the program itself. Bezel opens no local web server.
-- **Makes a real app.** A few lines in the settings file give you a signed `.app` for the Mac, an AppImage for Linux or a setup program for Windows, with your icon and files. [App bundles](docs/bundle.md)
-- **Runs without a window.** Scripts and coding agents can open the app in the background, run a line of JavaScript and save a screenshot.
-- **Can tell your users about a new version.** Two lines in the settings file add a daily check and a line with a link to the release. [Update notice](docs/updates.md#a-notice-in-your-app)
-- **Has a safe copy for testing.** The mirror is a hidden copy of your app that blocks commands that change files or the clipboard. Try new styles or code there first. [Mirror](docs/guide.md#mirror-a-disposable-effect-denied-twin)
-
-Try the hidden copy on your new app:
+Test your app offscreen with Mirror:
 
 ```sh
 bezel mirror myapp --screenshot /tmp/myapp.png
 ```
 
-## Good to know
+## Compatibility and limitations
 
-The mirror is not a sandbox, and native code you add to your app can still make changes. Use it with code you trust. [Security](SECURITY.md)
+- `bezel mirror` blocks Bezel bridge effects (files, clipboard) for safe UI testing, but it is not an OS security sandbox — custom native code you write still runs with your user permissions. Review [Security](SECURITY.md) before running untrusted code.
 
 ## Privacy
 
-- Bezel has no telemetry. It adds no network connection to an app you build unless you switch on the daily [update notice](docs/updates.md#a-notice-in-your-app).
-- In a terminal, the `bezel` command checks for a new version at most once a day. Run `bezel update --notify off` to stop it.
-- [PRIVACY.md](PRIVACY.md) has the details.
+- Bezel collects zero telemetry and adds no network requests to apps you build unless you opt into the daily [update notice](docs/updates.md#a-notice-in-your-app).
+- The `bezel` CLI checks GitHub for a newer release at most once a day; disable it with `bezel update --notify off`.
+- Full details are in [PRIVACY.md](PRIVACY.md).
 
 ## License
 
-[Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [Contributing](CONTRIBUTING.md). Bezel is part of [Pareto Cybernetics](https://paretocybernetics.com/projects/bezel/).
+[Apache 2.0](LICENSE). See [NOTICE](NOTICE) and [Contributing](CONTRIBUTING.md). Built at [Pareto Cybernetics](https://paretocybernetics.com/projects/bezel/).
