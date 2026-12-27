@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.3 - 2026-12-26
+
+- Bezel now targets Clack 0.10.2 or later. The Clack update affects CLI evaluation only; Bezel app behavior is unchanged.
+
 ## 0.7.2 - 2026-12-26
 
 - macOS: `trafficLightPosition` now centers the standard window buttons vertically inside the resized title bar instead of leaving them pinned near the top on macOS 27.
