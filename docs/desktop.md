@@ -213,7 +213,7 @@ flags `visible`, `focused`, `minimized`, `maximized`, `fullscreen`,
 Options, for `open` and for `bezel_set_window_options` (main window):
 `title`, `width`, `height`, `x`, `y`, `minWidth`, `minHeight`, `resizable`,
 `frameless`, `transparent`, `vibrancy`, `titleBar: "overlay"`,
-`trafficLights`, `trafficLightPosition`, `vibrancyState`, `shadow`,
+`trafficLights`, `trafficLightsDimmed`, `trafficLightPosition`, `vibrancyState`, `shadow`,
 `alwaysOnTop`, `level`, `center`, `visible`, `theme`, `fileDrops`,
 `closeGuard`. For `open` only: `url` (the app's own pages only), `focus` and
 `borderless`.
@@ -238,7 +238,7 @@ as `value` and `state`, and `state` reports `material`.
 `trafficLightPosition: {x, y}` moves the window buttons: `x` is the left edge of
 the close button, and the title bar becomes `y` taller than a button (the count
 Tauri uses, so an app keeps its numbers), with the buttons centered vertically
-inside it. `state` reports `windowButtons`.
+inside it. `trafficLightsDimmed` keeps the macOS window buttons gray until hovered while preserving native hover glyphs and actions. `state` reports `windowButtons`.
 
 The main window's can be set in `bezel.toml`:
 
@@ -250,6 +250,7 @@ single_instance = "com.example.terminal"
 [window]
 title_bar = "overlay"
 traffic_lights = false
+traffic_lights_dimmed = false
 file_drops = true
 close_guard = false
 always_on_top = false

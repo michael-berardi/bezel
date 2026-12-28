@@ -26,7 +26,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_bundle_home(roots: String, look: i64) -> String;
 
-fn version() -> String { "0.7.6" }
+fn version() -> String { "0.7.7" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
@@ -323,11 +323,12 @@ fn parse_config(source: String) -> App {
             let id = v.as_str().unwrap_or("");
             if !valid_name(id.clone(), ".") { app.error = "expected an identifier: " + key; return app; }
             app.single_instance = id;
-        } else if field == "[window]file_drops" || field == "[window]close_guard" || field == "[window]traffic_lights" || field == "[window]always_on_top" || field == "[window]center" {
+        } else if field == "[window]file_drops" || field == "[window]close_guard" || field == "[window]traffic_lights" || field == "[window]traffic_lights_dimmed" || field == "[window]always_on_top" || field == "[window]center" {
             if raw != "true" && raw != "false" { app.error = "expected boolean: " + key; return app; }
             let mut option = "fileDrops";
             if key == "close_guard" { option = "closeGuard"; }
             if key == "traffic_lights" { option = "trafficLights"; }
+            if key == "traffic_lights_dimmed" { option = "trafficLightsDimmed"; }
             if key == "always_on_top" { option = "alwaysOnTop"; }
             if key == "center" { option = "center"; }
             app.window_options.push_str("," + quote(option) + ":" + raw);
@@ -576,6 +577,7 @@ fn cli(args: Vec<String>) -> i32 {
     }
     let app = parse_config(config.clone());
     if app.error != "" { return fail("bezel.toml: " + app.error); }
+    if embedded && args.len() == 2 && (args[1] == "--version" || args[1] == "-V") { println!("{} {}", app.name, app.version); return 0; }
     if embedded && app.roots != "" {
         let mut look = 0;
         for arg in args.clone() { if arg == "--" { break; } if arg == "--mirror" { look = 1; } }
@@ -665,6 +667,9 @@ fn desktop_settings() {
     }
     assert!(parse_config("[app]\nname=\"a\"\n[window]\nvibrancy=\"glass\"").error != "");
     assert!(parse_config("[app]\nname=\"a\"\n[window]\ntraffic_light_position=[14]").error != "");
+    let dim = parse_config("[app]\nname=\"a\"\n[window]\ntraffic_lights_dimmed=true");
+    assert_eq!(dim.error, "");
+    assert_eq!(dim.window_options, ",\"trafficLightsDimmed\":true");
 }
 
 #[test]

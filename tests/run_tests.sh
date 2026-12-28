@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.7.5'
-grep -qx '#define BEZEL_VERSION "0.7.5"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.7.7'
+grep -qx '#define BEZEL_VERSION "0.7.7"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.7.5' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.7.7' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -102,6 +102,8 @@ equal "$("$B" run "$notes" --headless --eval "(await window.bezel.invoke('fs.rea
 "$B" build --release -o "$bin" "$hello"
 (
     cd /tmp
+    equal "$("$bin" --version)" 'Hello Desktop 1.0.0'
+    equal "$("$bin" -V)" 'Hello Desktop 1.0.0'
     "$bin" --manifest >"$tmp/embedded.json"
     cmp "$tmp/inspect.json" "$tmp/embedded.json"
     equal "$("$bin" --headless --eval "$expr" --auto-exit-ms 15000)" "$expected"
@@ -207,8 +209,8 @@ for built in "$B" "$bin"; do
     # page on arm64; CLI now 538 KiB). Previously 505 KiB; Clack 0.8.0 added 21 KB of code for its faster memory, maps and JSON. (The file grows by 16 KiB at a time; it was 40 bytes
     # below a step when `center` and `level` added 662.) An app: 304 KiB; 0.4.9 made
     # one of 317 KB. 14 KB of it is the table that reads decimal numbers exactly.
-    limit=311296
-    [[ $built != "$B" ]] || limit=557056
+    limit=327680 # 320 KiB: BZButtonStep + BZDimButtonsView + embedded --version (1 page)
+    [[ $built != "$B" ]] || limit=573440 # 560 KiB: BZButtonStep + BZDimButtonsView + embedded --version (1 page)
     [[ $(uname -s) != Darwin || $size -le $limit ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'

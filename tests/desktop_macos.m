@@ -180,10 +180,37 @@ static NSString *native_checks(void)
     CGFloat scale = w.backingScaleFactor > 0 ? w.backingScaleFactor : 1.0;
     CGFloat centered_y = floor((NSHeight(close.superview.bounds) - NSHeight(close.frame)) * scale / 2.0) / scale;
     CHECK(NSMinY(close.frame) == centered_y && NSMinY(mini.frame) == centered_y);
-    /* Simulate AppKit pinning buttons near the top of the taller title bar */
+    /* Simulate AppKit moving close before mini during layout: spacing must stay Apple's default step */
     [close setFrameOrigin:NSMakePoint(9, NSHeight(close.superview.bounds) - NSHeight(close.frame) - 9)];
     BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @14, @"y" : @25 } });
-    CHECK(NSMinX(close.frame) == 14 && NSMinY(close.frame) == centered_y);
+    NSButton *zoom = [w standardWindowButton:NSWindowZoomButton];
+    CHECK(NSMinX(close.frame) == 14 && NSMinX(mini.frame) == 14 + step &&
+          (!zoom || NSMinX(zoom.frame) == 14 + step * 2) &&
+          NSMinY(close.frame) == centered_y && NSMinY(mini.frame) == centered_y);
+
+    /* trafficLightsDimmed: native buttons stay at alpha 0.01 (clickable, pass-through overlay) until hover */
+    NSDictionary *dimOpts = @{ @"trafficLightPosition" : @{ @"x" : @14, @"y" : @25 }, @"trafficLightsDimmed" : @YES };
+    BZPlaceButtons(w, dimOpts);
+    BZDimButtonsView *ov = objc_getAssociatedObject(w, kBZDimViewKey);
+    CHECK(ov != nil && !ov.hidden && ov.rects.count == 3);
+    CHECK(close.alphaValue == 0.01 && mini.alphaValue == 0.01 && zoom.alphaValue == 0.01);
+    CHECK([ov hitTest:NSMakePoint(NSMidX(ov.bounds), NSMidY(ov.bounds))] == nil);
+    ov.hovered = YES;
+    [ov applyAlpha];
+    CHECK(close.alphaValue == 1.0 && mini.alphaValue == 1.0 && zoom.alphaValue == 1.0);
+    ov.hovered = NO;
+    [ov applyAlpha];
+    CHECK(close.alphaValue == 0.01);
+    /* Simulate fullscreen/minimize hiding while hovered: re-showing resets hovered to NO */
+    ov.hovered = YES;
+    ov.hidden = YES;
+    BZPlaceButtons(w, dimOpts);
+    CHECK(!ov.hidden && !ov.hovered && close.alphaValue == 0.01);
+    /* Turning dimmed off restores alpha even if overlay was detached */
+    [ov removeFromSuperview];
+    BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @14, @"y" : @25 } });
+    CHECK(objc_getAssociatedObject(w, kBZDimViewKey) == nil);
+    CHECK(close.alphaValue == 1.0 && mini.alphaValue == 1.0 && zoom.alphaValue == 1.0);
 
     BZPlaceButtons(w, @{ @"trafficLightPosition" : @{ @"x" : @1e300, @"y" : @-1e300 } });
     CHECK(NSMinX(close.frame) == 1000); /* a page may send any number */

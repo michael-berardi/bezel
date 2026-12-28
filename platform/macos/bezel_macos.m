@@ -21,6 +21,7 @@
 #import <QuartzCore/CATransaction.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <WebKit/WebKit.h>
+#import <objc/runtime.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <stdatomic.h>
@@ -441,6 +442,199 @@ static BOOL BZWantsMaterial(NSDictionary *o, BOOL fallback)
     return BZText(o, @"vibrancy") ? YES : BZFlag(o, @"vibrancy", fallback);
 }
 
+/* Captures AppKit's default center-to-center spacing between window buttons
+ * once per window so a mid-layout notification (where AppKit moved close
+ * before mini) never stretches or collapses the gap. */
+static const void *kBZButtonStepKey = &kBZButtonStepKey;
+static const void *kBZDimViewKey = &kBZDimViewKey;
+
+static CGFloat BZButtonStep(NSWindow *w)
+{
+    NSNumber *saved = objc_getAssociatedObject(w, kBZButtonStepKey);
+    if (saved) return saved.doubleValue;
+    NSButton *close = [w standardWindowButton:NSWindowCloseButton];
+    NSButton *mini = [w standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoom = [w standardWindowButton:NSWindowZoomButton];
+    CGFloat d1 = (mini && close) ? NSMinX(mini.frame) - NSMinX(close.frame) : 0;
+    CGFloat d2 = (zoom && mini) ? NSMinX(zoom.frame) - NSMinX(mini.frame) : 0;
+    CGFloat step = (d1 > 0 && (!zoom || fabs(d1 - d2) < 0.5)) ? d1 : 0;
+    if (step <= 0) {
+        static CGFloat sysStep = 0;
+        if (sysStep <= 0) {
+            NSWindow *probe = [[NSWindow alloc]
+                initWithContentRect:NSMakeRect(0, 0, 200, 100)
+                          styleMask:NSWindowStyleMaskTitled |
+                                    NSWindowStyleMaskClosable |
+                                    NSWindowStyleMaskMiniaturizable |
+                                    NSWindowStyleMaskResizable
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            probe.releasedWhenClosed = NO;
+            NSButton *c = [probe standardWindowButton:NSWindowCloseButton];
+            NSButton *m = [probe standardWindowButton:NSWindowMiniaturizeButton];
+            CGFloat d = (c && m) ? NSMinX(m.frame) - NSMinX(c.frame) : 0;
+            sysStep = d > 0 ? d : 20.0;
+        }
+        step = sysStep;
+    }
+    objc_setAssociatedObject(w, kBZButtonStepKey, @(step),
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return step;
+}
+
+/* Pass-through overlay that draws uniform Apple-matched gray circles over the
+ * standard window buttons until the pointer hovers over the group. The real
+ * buttons stay at alpha 0.01 (visually invisible, still hit-testable and
+ * accessible) until hover, when they return to alpha 1.0 with full native
+ * colors, hover glyphs, and the green button's window menu. */
+@interface BZDimButtonsView : NSView {
+    NSTrackingArea *_area;
+}
+@property (nonatomic, assign) BOOL hovered;
+@property (nonatomic, copy) NSArray<NSValue *> *rects;
+- (void)applyAlpha;
+@end
+
+@implementation BZDimButtonsView
+- (NSView *)hitTest:(NSPoint)point { (void)point; return nil; }
+
+- (void)applyAlpha
+{
+    NSWindow *w = self.window;
+    if (!w) return;
+    BOOL full = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    CGFloat a = (self.hovered || full || self.hidden) ? 1.0 : 0.01;
+    for (NSWindowButton k = NSWindowCloseButton; k <= NSWindowZoomButton; k++) {
+        NSButton *b = [w standardWindowButton:k];
+        if (b && b.alphaValue != a) b.alphaValue = a;
+    }
+    [self setNeedsDisplay:YES];
+}
+
+- (void)updateTrackingAreas
+{
+    [super updateTrackingAreas];
+    if (_area) [self removeTrackingArea:_area];
+    _area = [[NSTrackingArea alloc]
+        initWithRect:self.bounds
+             options:NSTrackingMouseEnteredAndExited |
+                     NSTrackingActiveAlways |
+                     NSTrackingInVisibleRect
+               owner:self
+            userInfo:nil];
+    [self addTrackingArea:_area];
+}
+
+- (void)mouseEntered:(NSEvent *)event
+{
+    (void)event;
+    if (!self.hovered) {
+        self.hovered = YES;
+        [self applyAlpha];
+    }
+}
+
+- (void)mouseExited:(NSEvent *)event
+{
+    (void)event;
+    if (self.window) {
+        NSPoint pt = [self convertPoint:self.window.mouseLocationOutsideOfEventStream
+                               fromView:nil];
+        NSInteger top = [NSWindow windowNumberAtPoint:NSEvent.mouseLocation
+                          belowWindowWithWindowNumber:0];
+        if (top == self.window.windowNumber && [self mouse:pt inRect:self.bounds]) return;
+    }
+    if (self.hovered) {
+        self.hovered = NO;
+        [self applyAlpha];
+    }
+}
+
+- (void)viewDidChangeEffectiveAppearance
+{
+    [super viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay:YES];
+}
+
+- (void)drawRect:(NSRect)dirtyRect
+{
+    (void)dirtyRect;
+    if (self.hovered || self.hidden) return;
+    NSAppearanceName best = [self.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[
+            NSAppearanceNameDarkAqua, NSAppearanceNameAqua
+        ]];
+    BOOL dark = [best isEqualToString:NSAppearanceNameDarkAqua];
+    NSColor *fill = dark
+        ? [NSColor colorWithWhite:1.0 alpha:0.20]
+        : [NSColor colorWithWhite:0.0 alpha:0.16];
+    NSColor *stroke = dark
+        ? [NSColor colorWithWhite:1.0 alpha:0.14]
+        : [NSColor colorWithWhite:0.0 alpha:0.10];
+    CGFloat inset = 1.0;
+    if (@available(macOS 26.0, *)) inset = 0.0;
+    for (NSValue *v in self.rects) {
+        NSRect raw = v.rectValue;
+        CGFloat d = MIN(NSWidth(raw), NSHeight(raw));
+        NSRect sq = NSMakeRect(NSMidX(raw) - d / 2.0, NSMidY(raw) - d / 2.0, d, d);
+        NSRect r = NSInsetRect(sq, inset, inset);
+        NSBezierPath *dot = [NSBezierPath bezierPathWithOvalInRect:NSInsetRect(r, 0.25, 0.25)];
+        [fill setFill];
+        [dot fill];
+        dot.lineWidth = 0.5;
+        [stroke setStroke];
+        [dot stroke];
+    }
+}
+@end
+
+static void BZSyncDimButtons(NSWindow *w, NSDictionary *options)
+{
+    BOOL dim = BZFlag(options, @"trafficLightsDimmed", NO) &&
+               BZFlag(options, @"trafficLights", YES);
+    BZDimButtonsView *ov = objc_getAssociatedObject(w, kBZDimViewKey);
+    NSButton *close = [w standardWindowButton:NSWindowCloseButton];
+    NSButton *mini = [w standardWindowButton:NSWindowMiniaturizeButton];
+    NSButton *zoom = [w standardWindowButton:NSWindowZoomButton];
+    NSView *sv = close.superview;
+    if (!dim || !close || !mini || !zoom || !sv) {
+        if (ov) {
+            ov.hidden = YES;
+            [ov removeFromSuperview];
+            objc_setAssociatedObject(w, kBZDimViewKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        for (NSWindowButton k = NSWindowCloseButton; k <= NSWindowZoomButton; k++) {
+            NSButton *b = [w standardWindowButton:k];
+            if (b && b.alphaValue != 1.0) b.alphaValue = 1.0;
+        }
+        return;
+    }
+    NSView *rel = (zoom.superview == sv) ? zoom : nil;
+    if (!ov) {
+        ov = [[BZDimButtonsView alloc] initWithFrame:NSZeroRect];
+        [sv addSubview:ov positioned:NSWindowAbove relativeTo:rel];
+        objc_setAssociatedObject(w, kBZDimViewKey, ov,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (ov.superview != sv) {
+        [sv addSubview:ov positioned:NSWindowAbove relativeTo:rel];
+    }
+    BOOL full = (w.styleMask & NSWindowStyleMaskFullScreen) != 0;
+    NSRect group = NSUnionRect(NSUnionRect(close.frame, mini.frame), zoom.frame);
+    NSRect frame = NSInsetRect(group, -4.0, -4.0);
+    if (!NSEqualRects(ov.frame, frame)) ov.frame = frame;
+    NSMutableArray<NSValue *> *rects = [NSMutableArray arrayWithCapacity:3];
+    for (NSButton *b in @[ close, mini, zoom ]) {
+        if (!b.hidden) [rects addObject:[NSValue valueWithRect:[ov convertRect:b.frame fromView:sv]]];
+    }
+    BOOL wasHidden = ov.hidden;
+    BOOL nowHidden = full || rects.count == 0;
+    if (nowHidden || wasHidden) ov.hovered = NO;
+    ov.rects = rects;
+    ov.hidden = nowHidden;
+    [ov applyAlpha];
+}
+
 /* Puts the window buttons `trafficLightPosition` {x, y} from the top left: x is
  * the left edge of the close button, and the title bar is y taller than a
  * button (as other shells count it, so an app keeps its numbers), with the
@@ -456,12 +650,14 @@ static void BZPlaceButtons(NSWindow *w, NSDictionary *options)
     NSView *sv = close.superview;
     NSView *bar = sv.superview;
     if (![at isKindOfClass:NSDictionary.class] || !close || !mini || !zoom ||
-        !bar || (w.styleMask & NSWindowStyleMaskFullScreen))
+        !bar || (w.styleMask & NSWindowStyleMaskFullScreen)) {
+        BZSyncDimButtons(w, options);
         return;
+    }
     /* AppKit throws for a frame that is out of all bounds */
     CGFloat x = MAX(0, MIN(BZNum(at, @"x").doubleValue, 1000));
     CGFloat y = MAX(0, MIN(BZNum(at, @"y").doubleValue, 1000));
-    CGFloat step = NSMinX(mini.frame) - NSMinX(close.frame);
+    CGFloat step = BZButtonStep(w);
     NSRect frame = bar.frame;
     frame.size.height = NSHeight(close.frame) + y;
     frame.origin.y = NSHeight(w.frame) - frame.size.height;
@@ -476,6 +672,7 @@ static void BZPlaceButtons(NSWindow *w, NSDictionary *options)
         if (NSMinX(button.frame) != at_x || NSMinY(button.frame) != at_y)
             [button setFrameOrigin:NSMakePoint(at_x, at_y)];
     }
+    BZSyncDimButtons(w, options);
 }
 
 /* ---- large values ------------------------------------------------------ */
@@ -899,7 +1096,10 @@ static void BZDropBlobs(uint32_t serial)
 - (void)watchButtons:(BezelPane *)p on:(BOOL)on
 {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    if (_headless || !p.options[@"trafficLightPosition"]) return;
+    BOOL pos = p.options[@"trafficLightPosition"] != nil;
+    BOOL dim = BZFlag(p.options, @"trafficLightsDimmed", NO);
+    if (_headless || (!pos && !dim)) return;
+    if (on && pos) (void)BZButtonStep(p.window);
     for (NSUInteger kind = NSWindowCloseButton; kind <= NSWindowZoomButton + 1; kind++) {
         NSView *view = kind <= NSWindowZoomButton
             ? [p.window standardWindowButton:kind]
@@ -913,6 +1113,7 @@ static void BZDropBlobs(uint32_t serial)
                        name:NSViewFrameDidChangeNotification object:view];
     }
     if (on) [self placeButtons:p.window];
+    else BZSyncDimButtons(p.window, @{});
 }
 
 - (void)windowDidBecomeKey:(NSNotification *)note
@@ -946,10 +1147,16 @@ static void BZDropBlobs(uint32_t serial)
                detail:@{ @"width" : @(size.width), @"height" : @(size.height) }];
 }
 
+- (void)windowWillEnterFullScreen:(NSNotification *)note
+{
+    BZSyncDimButtons(note.object, @{});
+}
+
 - (void)windowDidEnterFullScreen:(NSNotification *)note
 {
     BezelPane *p = [self paneForWindow:note.object];
     if (p) p->fullscreen = YES;
+    [self placeButtons:note.object];
 }
 
 - (void)windowDidExitFullScreen:(NSNotification *)note

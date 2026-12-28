@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.7.7 — 2026-12-28
+
+### Fixed
+
+- macOS: `trafficLightPosition` now locks AppKit's default window-button spacing once per window so mid-layout `NSViewFrameDidChangeNotification` events (moving `close` before `mini`) can no longer stretch or collapse the gap between traffic lights.
+- Embedded apps now handle `--version` / `-V` directly and print `<name> <version>` instead of launching the GUI window.
+
+### Added
+
+- macOS: opt-in `traffic_lights_dimmed` / `trafficLightsDimmed` window option keeps the standard window buttons gray until hovered while preserving native colors, hover glyphs, clicks, accessibility, and the green-button window menu.
+
 ## 0.7.6 — 2026-12-28
 
 - **Automatic Clack setup on macOS arm64:** `bezel build` and `bezel run` now automatically download, SHA-256 verify, and install Clack (and its runtime) into `~/.local/bin/clack` when absent (opt out with `BEZEL_NO_AUTO_CLACK=1`), while `bezel doctor` discovers locally installed Clack without downloading.
