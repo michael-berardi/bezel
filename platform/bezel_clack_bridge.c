@@ -120,7 +120,10 @@ static int on_start(void *ctx) {
     if (code) fprintf(stderr, "bezel: the app refused to start (%lld)\n", (long long)code);
     return code && !(code & 255) ? 1 : (int)code; /* never a success to the shell */
 }
+static int shutdown_done = 0;
 static void on_stop(void) {
+    if (shutdown_done) return;
+    shutdown_done = 1;
 #ifdef BEZEL_HAS_CLACK_APP
     bezel_clack_stop();
 #endif
@@ -128,6 +131,10 @@ static void on_stop(void) {
     bezel_app_shutdown();
 #endif
 }
+#ifdef _WIN32
+extern void bezel_win_set_shutdown_handler(void (*fn)(void *), void *ctx);
+static void on_stop_hook(void *ctx) { (void)ctx; on_stop(); }
+#endif
 
 /* The parser emits one canonical dotted command per line. Match the whole
  * command, never just its prefix or a colon/dot alias. */
@@ -510,6 +517,9 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
     run_mode = mirror ? 2 : cfg.headless;
     if (atexit(on_stop)) return BEZEL_EXIT_FAILED;
     bezel_set_start_handler(on_start, NULL);
+#ifdef _WIN32
+    bezel_win_set_shutdown_handler(on_stop_hook, NULL);
+#endif
 #endif
     if (mirror) return mirror_run(&cfg, eval, shot, timeout);
 #ifdef BEZEL_UPDATE_NOTICE

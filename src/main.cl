@@ -26,7 +26,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_bundle_home(roots: String, look: i64) -> String;
 
-fn version() -> String { "0.7.4" }
+fn version() -> String { "0.7.5" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
@@ -152,7 +152,8 @@ struct App {
     flags: i64, csp: String, mask: i64, caps: String, roots: String, root_list: String,
     native_commands: String, sources: Vec<String>, frameworks: String, libs: String,
     updates: String, window_options: String, single_instance: String, media: i64, setup: String,
-    web: String, clack: Vec<String>, dock: bool, win_sources: Vec<String>, win_libs: String, error: String
+    web: String, clack: Vec<String>, dock: bool, win_sources: Vec<String>, win_libs: String,
+    macos_sources: Vec<String>, linux_sources: Vec<String>, macos_libs: String, linux_libs: String, error: String
 }
 
 // Match the ASCII names understood by the platform and native linker.
@@ -212,7 +213,8 @@ fn parse_config(source: String) -> App {
         flags: 1, csp: "", mask: 0, caps: "[]", roots: "", root_list: "[]",
         native_commands: "", sources: Vec::new(), frameworks: "", libs: "", updates: "",
         window_options: "", single_instance: "", media: 0, setup: "",
-        web: "web", clack: Vec::new(), dock: true, win_sources: Vec::new(), win_libs: "", error: "" };
+        web: "web", clack: Vec::new(), dock: true, win_sources: Vec::new(), win_libs: "",
+        macos_sources: Vec::new(), linux_sources: Vec::new(), macos_libs: "", linux_libs: "", error: "" };
     let mut section = String::new();
     let mut seen = String::new();
     let mut sections = String::new();
@@ -363,17 +365,22 @@ fn parse_config(source: String) -> App {
             if key == "transparent" && raw == "true" { app.flags = app.flags | 4; }
             if key == "vibrancy" && raw == "true" { app.flags = app.flags | 8; }
         } else if field == "[security]capabilities" || field == "[security]fs_roots" ||
-                  field == "[native]c_sources" || field == "[native]windows_c_sources" || field == "[native]clack_sources" || field == "[native]macos_frameworks" || field == "[native]link_libs" || field == "[native]windows_link_libs" {
+                  field == "[native]c_sources" || field == "[native]macos_c_sources" || field == "[native]linux_c_sources" || field == "[native]windows_c_sources" ||
+                  field == "[native]clack_sources" || field == "[native]macos_frameworks" ||
+                  field == "[native]link_libs" || field == "[native]macos_link_libs" || field == "[native]linux_link_libs" || field == "[native]windows_link_libs" {
             if !v.is_array() { app.error = "expected string array: " + key; return app; }
             let mut i: usize = 0;
             while i < v.len() {
                 let val = v.at(i).unwrap().as_str().unwrap_or("");
-                if key == "c_sources" || key == "windows_c_sources" {
+                if key == "c_sources" || key == "macos_c_sources" || key == "linux_c_sources" || key == "windows_c_sources" {
                     let path = relative(val.clone());
                     if val.ends_with("/") || (!path.ends_with(".c") && !path.ends_with(".m")) {
                         app.error = "invalid native source: " + val; return app;
                     }
-                    if key == "windows_c_sources" { app.win_sources.push(path); } else { app.sources.push(path); }
+                    if key == "macos_c_sources" { app.macos_sources.push(path); }
+                    else if key == "linux_c_sources" { app.linux_sources.push(path); }
+                    else if key == "windows_c_sources" { app.win_sources.push(path); }
+                    else { app.sources.push(path); }
                 } else if key == "clack_sources" {
                     let path = relative(val.clone());
                     let unit = std::path::stem(path.clone());
@@ -383,11 +390,13 @@ fn parse_config(source: String) -> App {
                     }
                     for other in app.clack.clone() { if std::path::stem(other) == unit { app.error = "two native sources with one name: " + val; return app; } }
                     app.clack.push(path);
-                } else if key == "macos_frameworks" || key == "link_libs" || key == "windows_link_libs" {
+                } else if key == "macos_frameworks" || key == "link_libs" || key == "macos_link_libs" || key == "linux_link_libs" || key == "windows_link_libs" {
                     if val.starts_with("-") || val.starts_with(".") || !valid_name(val.clone(), ".+") {
                         app.error = "invalid native library or framework: " + val; return app;
                     }
                     if key == "macos_frameworks" { app.frameworks.push_str(quote(val) + ", "); }
+                    else if key == "macos_link_libs" { app.macos_libs.push_str(quote(val) + ", "); }
+                    else if key == "linux_link_libs" { app.linux_libs.push_str(quote(val) + ", "); }
                     else if key == "windows_link_libs" { app.win_libs.push_str(quote(val) + ", "); }
                     else { app.libs.push_str(quote(val) + ", "); }
                 } else if key == "fs_roots" {
@@ -720,5 +729,18 @@ fn native_config_and_policy() {
     let native = base + "[native]\n";
     assert!(parse_config(native.clone() + "c_sources=[\"../out.c\"]").error != "");
     assert!(parse_config(native.clone() + "link_libs=[\"-flag\"]").error != "");
-    assert!(parse_config(native + "macos_frameworks=[42]").error != "");
+    assert!(parse_config(native.clone() + "macos_frameworks=[42]").error != "");
+    let xplat = parse_config(native.clone() + "macos_c_sources=[\"native/macos/metal.m\"]\nlinux_c_sources=[\"native/linux/gl.c\"]\nwindows_c_sources=[\"native/windows/dx.c\"]\nmacos_link_libs=[\"c++\"]\nlinux_link_libs=[\"dl\"]\nwindows_link_libs=[\"dwmapi\"]");
+    assert_eq!(xplat.error, "");
+    assert_eq!(xplat.macos_sources.len(), 1);
+    assert_eq!(xplat.macos_sources[0], "native/macos/metal.m");
+    assert_eq!(xplat.linux_sources.len(), 1);
+    assert_eq!(xplat.linux_sources[0], "native/linux/gl.c");
+    assert_eq!(xplat.win_sources.len(), 1);
+    assert_eq!(xplat.win_sources[0], "native/windows/dx.c");
+    assert_eq!(xplat.macos_libs, "\"c++\", ");
+    assert_eq!(xplat.linux_libs, "\"dl\", ");
+    assert_eq!(xplat.win_libs, "\"dwmapi\", ");
+    assert!(parse_config(native.clone() + "macos_c_sources=[\"../bad.m\"]").error != "");
+    assert!(parse_config(native.clone() + "linux_link_libs=[\"-lbad\"]").error != "");
 }

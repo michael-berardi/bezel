@@ -80,8 +80,61 @@ fn stage_sources(home: String, tmp: String, os: String) -> bool {
     std::fs::copy(crate::join(home, "platform/bezel_clack_bridge.c"), crate::join(tmp, "platform/bridge_impl.h")).is_ok()
 }
 
-// Give each translation unit a private, generated filename. App paths never
-// enter TOML or overwrite the staged SDK, even with matching basenames.
+fn copy_sibling_headers(src: String, dst_dir: String) -> String {
+    let dir = std::path::parent(src);
+    if dir == "" { return ""; }
+    let entries = std::fs::read_dir(dir.clone());
+    if entries.is_err() { return ""; }
+    for name in entries.unwrap() {
+        if !name.ends_with(".h") { continue; }
+        let header = crate::join(dir.clone(), name.clone());
+        if crate::kind(header.clone()) != 1 { continue; }
+        if std::fs::copy(header, crate::join(dst_dir.clone(), name.clone())).is_err() {
+            return "cannot copy native header: " + name;
+        }
+    }
+    ""
+}
+
+// Give each translation unit a private, generated filename inside its own
+// directory with sibling headers copied alongside. App paths never enter TOML
+// or overwrite the staged SDK, even with matching basenames.
+fn stage_c_sources(root: String, tmp: String, paths: Vec<String>, tag: String) -> String {
+    let mut units = String::new();
+    let mut index: usize = 0;
+    for path in paths {
+        let mut src = root.clone();
+        for part in path.split("/") {
+            src = crate::join(src, part);
+            if crate::kind(src.clone()) < 1 { return "!missing or unsafe native source: " + path; }
+        }
+        let ext = if path.ends_with(".m") { "m" } else { "c" };
+        let unit_dir_rel = format!("plugin_{}_{}", tag, index);
+        let unit_dir = crate::join(tmp.clone(), unit_dir_rel.clone());
+        let unit_name = format!("plugin_{}_{}.{}", tag, index, ext);
+        let unit_rel = unit_dir_rel + "/" + unit_name.clone();
+        if crate::kind(src.clone()) != 1 || std::fs::create_dir_all(unit_dir.clone()).is_err() ||
+           std::fs::copy(src.clone(), crate::join(unit_dir.clone(), unit_name)).is_err() {
+            return "!cannot copy native source: " + path;
+        }
+        let h_err = copy_sibling_headers(src, unit_dir);
+        if h_err != "" { return "!" + h_err; }
+        units.push_str(crate::quote(unit_rel) + ", ");
+        index += 1;
+    }
+    units
+}
+
+fn add_os_libs(project: String, key: String, libs: String) -> String {
+    if libs == "" { return project; }
+    let needle = "\n" + key.clone() + " = [";
+    if project.contains(needle.clone()) {
+        return project.replace(needle.clone(), needle + libs);
+    }
+    let trimmed = if libs.ends_with(", ") { libs.slice(0, libs.len() - 2) } else { libs };
+    project.replace("\nlink_libs = [", "\n" + key + " = [" + trimmed + "]\nlink_libs = [")
+}
+
 fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: String, win_res: String, win_gui: bool, id: String) -> String {
     if win_gui {
         let program = crate::join(tmp.clone(), "src/main.cl");
@@ -90,10 +143,10 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: S
             return "cannot set Windows GUI subsystem";
         }
     }
-    let own = app.sources.len() == 0 && app.win_sources.len() == 0 && app.clack.len() == 0;
+    let own = app.sources.len() == 0 && app.macos_sources.len() == 0 && app.linux_sources.len() == 0 && app.win_sources.len() == 0 && app.clack.len() == 0;
     // Only Bezel's own code is compiled for size, never the app's.
     let small = own && release && os == "macos";
-    if own && !small && app.frameworks == "" && app.libs == "" && app.win_libs == "" && app.updates == "" && win_res == "" && id == "" { return ""; }
+    if own && !small && app.frameworks == "" && app.libs == "" && app.macos_libs == "" && app.linux_libs == "" && app.win_libs == "" && app.updates == "" && win_res == "" && id == "" { return ""; }
     let file = crate::join(tmp.clone(), "clack.toml");
     let mut project = std::fs::read_to_string(file.clone()).unwrap_or("");
     if project == "" { return "cannot read SDK clack.toml"; }
@@ -104,10 +157,9 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: S
        !project.contains("\nc_flags = [") || !project.contains("\nmacos_frameworks = [") {
         return "incompatible Bezel SDK: missing native build settings";
     }
-    let mut units = String::new();
-    let mut index: usize = 0;
     let mut modules: String = "mod update;\n";
-    if app.clack.len() > 0 {
+    let has_clack = app.clack.len() > 0;
+    if has_clack {
         modules.push_str("mod desktop;\n");
         project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_HAS_CLACK_APP=1\", ");
     }
@@ -126,50 +178,41 @@ fn stage_native(root: String, tmp: String, app: crate::App, release: bool, os: S
         let source = std::fs::read_to_string(program.clone()).unwrap_or("");
         if !source.contains("\nmod update;\n") || std::fs::write(program, source.replace("\nmod update;\n", "\n" + modules)).is_err() { return "incompatible Bezel SDK: cannot add clack_sources"; }
     }
-    for path in app.sources {
-        let mut src = root.clone();
-        for part in path.split("/") {
-            src = crate::join(src, part);
-            if crate::kind(src.clone()) < 1 { return "missing or unsafe native source: " + path; }
-        }
-        let ext = if path.ends_with(".m") { "m" } else { "c" };
-        let unit = format!("plugin_{}.{}", index, ext);
-        if crate::kind(src.clone()) != 1 || std::fs::copy(src, crate::join(tmp.clone(), unit.clone())).is_err() {
-            return "cannot copy native source: " + path;
-        }
-        units.push_str(crate::quote(unit) + ", ");
-        index += 1;
-    }
-    let mut win_units = String::new();
-    for path in app.win_sources {
-        let mut src = root.clone();
-        for part in path.split("/") {
-            src = crate::join(src, part);
-            if crate::kind(src.clone()) < 1 { return "missing or unsafe native source: " + path; }
-        }
-        let unit = format!("plugin_w_{}.c", index);
-        if crate::kind(src.clone()) != 1 || std::fs::copy(src, crate::join(tmp.clone(), unit.clone())).is_err() {
-            return "cannot copy native source: " + path;
-        }
-        win_units.push_str(crate::quote(unit) + ", ");
-        index += 1;
-    }
-    if units != "" || win_units != "" {
+    let units = stage_c_sources(root.clone(), tmp.clone(), app.sources, "c");
+    if units.starts_with("!") { return units.slice(1, units.len()); }
+    let macos_units = stage_c_sources(root.clone(), tmp.clone(), app.macos_sources, "m");
+    if macos_units.starts_with("!") { return macos_units.slice(1, macos_units.len()); }
+    let linux_units = stage_c_sources(root.clone(), tmp.clone(), app.linux_sources, "l");
+    if linux_units.starts_with("!") { return linux_units.slice(1, linux_units.len()); }
+    let win_units = stage_c_sources(root, tmp, app.win_sources, "w");
+    if win_units.starts_with("!") { return win_units.slice(1, win_units.len()); }
+
+    let has_os_sources =
+        (os == "macos" && macos_units != "") ||
+        (os == "linux" && linux_units != "") ||
+        (os == "windows" && win_units != "");
+    if units != "" || has_os_sources {
         project = project.replace("\nc_flags = [", "\nc_flags = [\"-DBEZEL_HAS_APP_PLUGIN=1\", ");
     }
     if units != "" {
         project = project.replace("\nc_sources = [", "\nc_sources = [" + units);
+    }
+    if macos_units != "" {
+        project = project.replace("\nmacos_c_sources = [", "\nmacos_c_sources = [" + macos_units);
+    }
+    if linux_units != "" {
+        project = project.replace("\nlinux_c_sources = [", "\nlinux_c_sources = [" + linux_units);
     }
     if win_units != "" {
         project = project.replace("\nwindows_c_sources = [", "\nwindows_c_sources = [" + win_units);
     }
     project = project.replace("\nmacos_frameworks = [", "\nmacos_frameworks = [" + app.frameworks);
     project = project.replace("\nlink_libs = [", "\nlink_libs = [" + app.libs);
+    project = add_os_libs(project, "macos_link_libs", app.macos_libs);
+    project = add_os_libs(project, "linux_link_libs", app.linux_libs);
     let mut wlibs = app.win_libs;
     if win_res != "" { wlibs.push_str(crate::quote(win_res) + ", "); }
-    if wlibs != "" {
-        project = project.replace("\nwindows_link_libs = [", "\nwindows_link_libs = [" + wlibs);
-    }
+    project = add_os_libs(project, "windows_link_libs", wlibs);
     if std::fs::write(file, project).is_err() { return "cannot write native clack.toml"; }
     ""
 }

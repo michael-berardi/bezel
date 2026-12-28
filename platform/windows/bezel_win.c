@@ -259,6 +259,7 @@ static struct {
     HMODULE wv2_mod;
     BezelWindowConfig cfg;
     char *main_options;
+    char *browser_args;
     char *entry;
     char *eval_js;
     char *shot_path;
@@ -311,6 +312,10 @@ static struct {
     PSECURITY_DESCRIPTOR si_sd;
     WCHAR si_pipe_name[256];
     char *si_pending_json;
+    /* Plugin shutdown & ephemeral profile hooks */
+    void (*shutdown_hook)(void *);
+    void *shutdown_ctx;
+    WCHAR ephemeral_user_data_dir[MAX_PATH * 2];
 } bz = { .tray_menu_on_left = TRUE };
 
 static const WCHAR BZ_WIN_CLASS[] = L"BezelWindow";
@@ -962,6 +967,25 @@ static HRESULT STDMETHODCALLTYPE bz_opt_get_unset(ICoreWebView2EnvironmentOption
     *value = NULL;
     return S_OK;
 }
+static HRESULT STDMETHODCALLTYPE bz_opt_get_additional_args(ICoreWebView2EnvironmentOptions *self,
+                                                            LPWSTR *value)
+{
+    WCHAR *wide;
+    (void)self;
+    if (!value) return E_POINTER;
+    if (!bz.browser_args || !*bz.browser_args) {
+        *value = NULL;
+        return S_OK;
+    }
+    wide = bz_wide(bz.browser_args);
+    if (!wide) {
+        *value = NULL;
+        return E_OUTOFMEMORY;
+    }
+    *value = bz_co_dup(wide);
+    free(wide);
+    return *value ? S_OK : E_OUTOFMEMORY;
+}
 static HRESULT STDMETHODCALLTYPE bz_opt_put_string(ICoreWebView2EnvironmentOptions *self,
                                                    LPCWSTR value)
 {
@@ -996,7 +1020,7 @@ static ICoreWebView2EnvironmentOptionsVtbl bz_options_vtbl = {
     .QueryInterface = bz_opt_QI,
     .AddRef = bz_opt_AddRef,
     .Release = bz_opt_Release,
-    .get_AdditionalBrowserArguments = bz_opt_get_unset,
+    .get_AdditionalBrowserArguments = bz_opt_get_additional_args,
     .put_AdditionalBrowserArguments = bz_opt_put_string,
     .get_Language = bz_opt_get_unset,
     .put_Language = bz_opt_put_string,
@@ -3320,12 +3344,24 @@ static char *bz_window_op_main(const char *label, const char *op,
 
 /* ---- Window procedures ------------------------------------------------- */
 
+static void bz_run_shutdown_hook(void)
+{
+    if (bz.shutdown_hook) {
+        void (*fn)(void *) = bz.shutdown_hook;
+        void *ctx = bz.shutdown_ctx;
+        bz.shutdown_hook = NULL;
+        bz.shutdown_ctx = NULL;
+        fn(ctx);
+    }
+}
+
 static void bz_shutdown(int code)
 {
     int i;
     if (bz.stopping) return;
     bz.stopping = TRUE;
     bz.exit_code = code;
+    bz_run_shutdown_hook();
     bz_tray_remove();
     for (i = 0; i < BZ_MAX_WINDOWS; i++)
         if (bz.wins[i].active) bz_destroy_win(&bz.wins[i]);
@@ -3451,7 +3487,12 @@ static LRESULT CALLBACK bz_wndproc(HWND hwnd, UINT message, WPARAM wparam,
     }
     case WM_CLOSE:
         if (w && w->active) {
-            if (bz_may_close(w)) bz_destroy_win(w);
+            if (bz_may_close(w)) {
+                int act = 0, j;
+                for (j = 0; j < BZ_MAX_WINDOWS; j++) if (bz.wins[j].active) act++;
+                if (act <= 1) bz_run_shutdown_hook();
+                bz_destroy_win(w);
+            }
             return 0;
         }
         break;
@@ -4711,6 +4752,10 @@ static void bz_user_data_dir(WCHAR *out, size_t cap, BOOL headless, BOOL mirror)
     WCHAR exe[MAX_PATH], base[MAX_PATH];
     DWORD n;
 
+    if (!mirror && bz.ephemeral_user_data_dir[0]) {
+        lstrcpynW(out, bz.ephemeral_user_data_dir, (int)cap);
+        return;
+    }
     if (!mirror && !headless) {
         n = GetEnvironmentVariableW(L"WEBVIEW2_USER_DATA_FOLDER", out, (DWORD)cap);
         if (n > 0 && n < cap) return;
@@ -5370,6 +5415,61 @@ void bezel_quit(int exit_code)
     bz_request_stop(exit_code);
 }
 
+void *bezel_win_main_hwnd(void)
+{
+    BezelWin *main_win = bz_win_by_label("main");
+    return (main_win && main_win->hwnd) ? (void *)main_win->hwnd : NULL;
+}
+
+void *bezel_win_webview2_env(void)
+{
+    return (void *)bz.env;
+}
+
+void bezel_win_set_browser_args(const char *args)
+{
+    free(bz.browser_args);
+    bz.browser_args = (args && *args) ? bezel__strdup(args) : NULL;
+}
+
+void bezel_win_set_shutdown_handler(void (*fn)(void *), void *ctx)
+{
+    bz.shutdown_hook = fn;
+    bz.shutdown_ctx = ctx;
+}
+
+void bezel_win_set_ephemeral_user_data_dir(const WCHAR *dir)
+{
+    if (dir && *dir) {
+        lstrcpynW(bz.ephemeral_user_data_dir, dir, ARRAYSIZE(bz.ephemeral_user_data_dir));
+    } else {
+        bz.ephemeral_user_data_dir[0] = 0;
+    }
+}
+
+void bezel_win_set_eco_qos(int enabled)
+{
+    typedef struct {
+        ULONG Version;
+        ULONG ControlMask;
+        ULONG StateMask;
+    } BzPowerThrottlingState;
+    typedef BOOL (WINAPI *SetProcInfoFn)(HANDLE, DWORD, LPVOID, DWORD);
+    HMODULE kernel32 = GetModuleHandleW(L"kernel32.dll");
+    SetProcInfoFn fn;
+    BzPowerThrottlingState state;
+
+    if (!kernel32) return;
+    fn = (SetProcInfoFn)(void (*)(void))GetProcAddress(
+        kernel32, "SetProcessInformation");
+    if (!fn) return;
+    memset(&state, 0, sizeof state);
+    state.Version = 1;
+    state.ControlMask = 0x1;
+    state.StateMask = enabled ? 0x1 : 0;
+    fn(GetCurrentProcess(), 4, &state, (DWORD)sizeof state);
+}
+
 int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
               const char *startup_eval_js, const char *screenshot_path,
               int auto_exit_ms)
@@ -5505,6 +5605,7 @@ done:
     bz.running = FALSE;
     bz.started = FALSE;
     bezel__g.eval_sink = NULL;
+    bz_run_shutdown_hook();
     bz_tray_remove();
     {
         int i;
@@ -5529,6 +5630,10 @@ done:
     if (bz.mirror_dir[0]) {
         bz_rm_rf_w(bz.mirror_dir);
         bz.mirror_dir[0] = 0;
+    }
+    if (bz.ephemeral_user_data_dir[0]) {
+        bz_rm_rf_w(bz.ephemeral_user_data_dir);
+        bz.ephemeral_user_data_dir[0] = 0;
     }
     if (SUCCEEDED(ole)) OleUninitialize();
     if (bz.restart) bz_relaunch();

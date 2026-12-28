@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define BEZEL_VERSION "0.7.4"
+#define BEZEL_VERSION "0.7.5"
 #define BEZEL_ABI_VERSION 1
 
 #ifndef BEZEL_API
@@ -350,6 +350,14 @@ BEZEL_API int bezel_run(const BezelWindowConfig *cfg, const char *entry_url,
 
 /* Stops bezel_run, which then returns `exit_code`. Any thread. */
 BEZEL_API void bezel_quit(int exit_code);
+
+#ifdef _WIN32
+/* Windows host accessors for native plugins. */
+BEZEL_API void *bezel_win_main_hwnd(void);
+BEZEL_API void *bezel_win_webview2_env(void);
+BEZEL_API void bezel_win_set_browser_args(const char *args);
+BEZEL_API void bezel_win_set_eco_qos(int enabled);
+#endif
 
 #ifdef __cplusplus
 }

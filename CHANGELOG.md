@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.5 — 2026-12-28
+
+- Added OS-scoped `[native]` plugin fields (`macos_c_sources`, `linux_c_sources`, `macos_link_libs`, `linux_link_libs`) in `bezel.toml` so cross-platform apps build cleanly on macOS, Linux, and Windows from one manifest.
+- Exposed Windows plugin host accessors (`bezel_win_main_hwnd`, `bezel_win_webview2_env`, `bezel_win_set_browser_args`, `bezel_win_set_eco_qos`, `bezel_win_set_ephemeral_user_data_dir`, `bezel_win_set_shutdown_handler`) with dynamic `SetProcessInformation` resolution and pre-window-teardown once-only plugin shutdown ordering.
+
 ## 0.7.4 - 2026-12-27
 
 - Rebuilt with Clack 0.10.6 (bounded SSE idle timeouts, strict never-return checking, safe byte writes).
