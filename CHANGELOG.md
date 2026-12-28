@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.4 - 2026-12-27
+
+- Rebuilt with Clack 0.10.6 (bounded SSE idle timeouts, strict never-return checking, safe byte writes).
+
 ## 0.7.3 - 2026-12-26
 
 - Bezel now targets Clack 0.10.2 or later. The Clack update affects CLI evaluation only; Bezel app behavior is unchanged.

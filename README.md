@@ -33,7 +33,7 @@ First painted text is within measurement noise (290 ms vs. 279 ms), and steady-s
 
 ## Install
 
-Requires macOS with Apple Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.10.2+ with `~/.local/bin` on `PATH`.
+Requires macOS with Apple Command Line Tools and [Clack](https://github.com/michael-berardi/clack) 0.10.6+ with `~/.local/bin` on `PATH`.
 
 ```sh
 git clone https://github.com/michael-berardi/bezel.git

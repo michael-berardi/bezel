@@ -41,7 +41,7 @@
 extern "C" {
 #endif
 
-#define BEZEL_VERSION "0.7.3"
+#define BEZEL_VERSION "0.7.4"
 #define BEZEL_ABI_VERSION 1
 
 #ifndef BEZEL_API
