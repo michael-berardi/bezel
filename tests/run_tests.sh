@@ -203,12 +203,12 @@ for built in "$B" "$bin"; do
     echo "  stripped $(basename "$built"): $size bytes"
     # Built apps: 256 KiB on macOS arm64 (249 now). They are compiled for size and
     # leave out a tray they never use. The bezel command also has the updater and
-    # the bundler, and it checks the signature of what it
-    # downloaded: 505 KiB; Clack 0.8.0 added 21 KB of code for its faster memory, maps and JSON. (The file grows by 16 KiB at a time; it was 40 bytes
+    # the bundler, and the verified Clack installer (one additional 16 KiB
+    # page on arm64; CLI now 538 KiB). Previously 505 KiB; Clack 0.8.0 added 21 KB of code for its faster memory, maps and JSON. (The file grows by 16 KiB at a time; it was 40 bytes
     # below a step when `center` and `level` added 662.) An app: 304 KiB; 0.4.9 made
     # one of 317 KB. 14 KB of it is the table that reads decimal numbers exactly.
     limit=311296
-    [[ $built != "$B" ]] || limit=540672
+    [[ $built != "$B" ]] || limit=557056
     [[ $(uname -s) != Darwin || $size -le $limit ]] || fail "stripped $(basename "$built") grew to $size bytes"
 done
 echo 'PASS standalone mirror: hot CSS and JS, effects denied, screenshot, binary size'
@@ -297,5 +297,6 @@ cc -g -O1 -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -Ipla
 ./tests/origin.sh
 ./tests/desktop.sh
 ./tests/bundle.sh
+./tests/auto_clack.sh
 ./tests/update.sh
 echo '100% PASS'

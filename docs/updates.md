@@ -51,7 +51,7 @@ The second line offers automatic updates only where they work.
 | `bezel update --skip` | Hide the version the notice named. A newer one shows again. |
 | `bezel update --rollback` | Go back to the version you last updated from. |
 | `bezel update --auto on\|off\|status` | Automatic installs. Off by default. Turning them on also turns the daily check on. |
-| `bezel update --notify on\|off\|status` | The daily check and notice. On by default. Turning them off also turns automatic installs off, so `bezel` contacts GitHub only when you run `bezel update`. |
+| `bezel update --notify on\|off\|status` | The daily check and notice. On by default. Turning them off also turns automatic installs off, so Bezel checks for its own updates only when you run `bezel update`. [Clack installation](guide.md#quick-start) has a separate switch. |
 
 With automatic installs on, the background helper installs a new release and
 your next command runs it. Each version is tried once. If that fails, your

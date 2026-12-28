@@ -7,14 +7,128 @@ pub fn help() {
     println!("Bezel {} · native desktop apps with Clack\n\n  bezel doctor [--json]\n  bezel new <dir>\n  bezel inspect <dir> [--json]\n  bezel ipc-call <dir> <command> <json>\n  bezel run <dir> [options]\n  bezel mirror <dir> [options]\n  bezel build [--target <triple>] [--release] [--no-bundle] [-o <out>] <dir>\n  bezel bundle [--target <triple>] [--release] [-o <out>] <dir>\n  bezel update [--check | --skip | --rollback | --auto on|off|status | --notify on|off|status]\n\nRun options (also accepted by built apps):\n  --headless  --eval <js>  --screenshot <png>  --auto-exit-ms <ms>  --devtools\n  --width <px>  --height <px>\n\nMirror options (bezel mirror, or --mirror on a built app): a hidden,\nnon-persistent twin where every side effect is denied\n  --hot-css <file>  --hot-js <file>  --json  --allow-mirror-read <native:cmd>", crate::version());
 }
 
-// Ask the compiler that `bezel build` will use, so the report cannot go stale.
-pub fn clack_version() -> String {
+// A lookup must not install anything: doctor and the updater use it too.
+fn find_clack() -> String {
+    let override = std::env::var("CLACK");
+    if override.is_some() { return override.unwrap(); }
+    let windows = std::env::os() == "windows";
+    let file = if windows { "clack.exe" } else { "clack" };
+    let sep = if windows { ";" } else { ":" };
+    for dir in std::env::var("PATH").unwrap_or("").split(sep) {
+        if std::fs::is_file(crate::join(dir, file.clone())) { return "clack"; }
+    }
+    let home = std::env::home_dir();
+    if home != "" {
+        let path = crate::join(crate::join(home, ".local/bin"), file);
+        if std::fs::is_file(path.clone()) { return path; }
+    }
+    ""
+}
+
+fn compiler_version(compiler: String) -> String {
+    if compiler == "" { return "not found"; }
     let mut args: Vec<String> = Vec::new();
     args.push("--version");
-    let compiler = std::env::var("CLACK").unwrap_or("clack");
-    let process = std::process::run(compiler, args, std::env::current_dir());
+    let process = std::process::run_timeout(compiler, args, std::env::current_dir(), 10000);
     if !process.ok { return "not found"; }
     process.stdout_str.trim().replace("clack ", "")
+}
+
+pub fn clack_version() -> String { compiler_version(find_clack()) }
+
+// GitHub's latest/download/SHA256SUMS names the versioned asset. No API
+// request (or baked-in version) is needed. Only accept a plain x.y.z tag.
+fn release_version(sums: String) -> String {
+    let prefix = "  clack-";
+    let start = 64 + prefix.len();
+    let suffix = "-macos-arm64.tar.gz";
+    for line in std::fs::read_to_string(sums).unwrap_or("").lines() {
+        if line.len() <= start + suffix.len() || !line.ends_with(suffix.clone()) || line.slice(64, start) != prefix { continue; }
+        let version = line.slice(start, line.len() - suffix.len());
+        if crate::update::version_key(version.clone()) >= 0 { return version; }
+    }
+    ""
+}
+
+fn install_clack(work: String, compiler: String, runtime: String) -> String {
+    let custom = std::env::var("BEZEL_CLACK_BASE_URL").unwrap_or("");
+    let mut version = std::env::var("BEZEL_CLACK_VERSION").unwrap_or("");
+    if version.starts_with("v") { version = version.slice(1, version.len()); }
+    if version != "" && crate::update::version_key(version.clone()) < 0 { return "invalid BEZEL_CLACK_VERSION (expected x.y.z)"; }
+    let releases = "https://github.com/michael-berardi/clack/releases";
+    let mut base = releases.clone() + "/latest/download";
+    if version != "" { base = releases.clone() + "/download/v" + version.clone(); }
+    let mut protocol = "=https";
+    if custom != "" {
+        base = custom.clone();
+        if base.ends_with("/") { base = base.slice(0, base.len() - 1); }
+        // Only a loopback fixture can opt out of HTTPS. No redirects there.
+        if base.starts_with("http://127.0.0.1:") || base.starts_with("http://localhost:") {
+            if base.contains("@") { return "invalid BEZEL_CLACK_BASE_URL"; }
+            protocol = "=http";
+        }
+    }
+    let sums = crate::join(work.clone(), "SHA256SUMS");
+    let mut cause = crate::update::download(base.clone() + "/SHA256SUMS", sums.clone(), 15, protocol.clone());
+    if custom != "" && version != "" && cause.contains("404") {
+        base = base + "/v" + version.clone();
+        cause = crate::update::download(base.clone() + "/SHA256SUMS", sums.clone(), 15, protocol.clone());
+    }
+    if cause != "" { return "SHA256SUMS download failed: " + cause; }
+    if version == "" {
+        version = release_version(sums);
+        if version == "" { return "no macOS arm64 Clack release in SHA256SUMS"; }
+        if custom == "" { base = releases + "/download/v" + version.clone(); }
+    }
+    let name = "clack-" + version.clone() + "-macos-arm64.tar.gz";
+    let why = crate::update::unpack_release(work.clone(), base + "/", name, protocol.clone());
+    if why != "" { return why; }
+    let root = crate::join(work, "new/clack-" + version.clone());
+    let program = crate::join(root.clone(), "bin/clack");
+    let files = crate::join(root, "share/clack/runtime");
+    if crate::kind(program.clone()) != 1 || crate::kind(files.clone()) != 2 { return "missing compiler or runtime in Clack release"; }
+    if protocol == "=https" {
+        let sig = crate::update::verify_signature(program.clone(), false, "clack");
+        if sig != "" { return sig; }
+    }
+    if compiler_version(program.clone()) != version { return "download does not run as Clack " + version; }
+    if std::fs::create_dir_all(std::path::parent(compiler.clone())).is_err() || std::fs::create_dir_all(std::path::parent(runtime.clone())).is_err() { return "cannot create Clack install directories"; }
+    // Publish the compiler last. Keep any old runtime until both moves succeed.
+    if std::fs::is_file(compiler.clone()) { return ""; }
+    let old = std::fs::exists(runtime.clone());
+    if old {
+        if crate::kind(runtime.clone()) != 2 || !crate::update::exchange(files.clone(), runtime.clone()) { return "cannot replace " + runtime; }
+    } else if std::fs::rename(files.clone(), runtime.clone()).is_err() { return "cannot install " + runtime; }
+    if std::fs::rename(program, compiler.clone()).is_err() {
+        if old { crate::update::exchange(files, runtime); } else { std::fs::rename(runtime, files); }
+        return "cannot install " + compiler;
+    }
+    ""
+}
+
+// Only the CLI's build and run paths may fetch a missing compiler.
+pub fn compiler() -> String {
+    let found = find_clack();
+    if found != "" { return found; }
+    let home = std::env::home_dir();
+    let local = crate::join(home.clone(), ".local/bin/clack");
+    let mut why = String::new();
+    if std::env::var("CLACK").is_some() { why = "CLACK is empty"; }
+    else if std::env::var("BEZEL_NO_AUTO_CLACK").unwrap_or("") == "1" { why = "automatic installation disabled by BEZEL_NO_AUTO_CLACK=1"; }
+    else if std::env::os() != "macos" || std::env::arch() != "aarch64" { why = format!("automatic installation is unsupported on {} / {} (requires macOS arm64)", std::env::os(), std::env::arch()); }
+    else if !home.starts_with("/") { why = "no absolute home directory"; }
+    else {
+        let work = crate::stage_dir();
+        if work == "" { why = "cannot create private staging directory"; }
+        else {
+            eprintln!("bezel: Clack not found; downloading and verifying Clack for macOS arm64");
+            why = install_clack(work.clone(), local.clone(), crate::join(home, ".local/share/clack/runtime"));
+            std::fs::remove_dir_all(work);
+            if why == "" { return local; }
+        }
+    }
+    crate::fail("Clack not found: " + why + ". Install Clack: https://github.com/michael-berardi/clack/releases/latest");
+    ""
 }
 
 pub fn doctor(json: bool) {
@@ -73,7 +187,7 @@ fn stage_sources(home: String, tmp: String, os: String) -> bool {
     }
     // Built apps get no updater and none of the code that builds.
     let none = "pub fn command(args: Vec<String>) -> i32 { 1 }\npub fn before() {}\npub fn after(quiet: bool, ok: bool) {}\n";
-    let build = "pub fn help() {}\npub fn doctor(json: bool) {}\npub fn scaffold(dir: String) -> i32 { 1 }\npub fn settings(source: String) -> String { source }\npub fn problem(source: String) -> String { source }\n" +
+    let build = "pub fn compiler() -> String { \"\" }\npub fn help() {}\npub fn doctor(json: bool) {}\npub fn scaffold(dir: String) -> i32 { 1 }\npub fn settings(source: String) -> String { source }\npub fn problem(source: String) -> String { source }\n" +
         "pub fn app(root: String, app: crate::App, config: String, manifest: String, target: String, release: bool, plain: bool, source: String, triple: String) -> i32 { 1 }\n";
     if std::fs::write(crate::join(tmp.clone(), "src/update.cl"), none).is_err() || std::fs::write(crate::join(tmp.clone(), "src/build.cl"), build).is_err() ||
        std::fs::write(crate::join(tmp.clone(), "src/bundle.cl"), "// Not in an app.\n").is_err() { return false; }
@@ -230,7 +344,8 @@ fn compile_app(home: String, tmp: String, root: String, app: crate::App, config:
     if error != "" { return crate::fail(error); }
     let path = crate::join(tmp.clone(), "platform/bezel_clack_bridge.c");
     if unsafe { bezel_write_bundle(path, config, manifest) } != 0 { return crate::fail("cannot write embedded assets"); }
-    let mut compiler = std::env::var("CLACK").unwrap_or("clack");
+    let mut compiler = compiler();
+    if compiler == "" { return 1; }
     let mut argv: Vec<String> = Vec::new();
     if minimum != "" {
         argv.push("MACOSX_DEPLOYMENT_TARGET=" + minimum);

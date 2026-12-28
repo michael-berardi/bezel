@@ -27,7 +27,7 @@ fn words(line: String) -> Vec<String> {
 }
 
 // x.y.z as one number, or -1 for anything else (prereleases included).
-fn version_key(v: String) -> i64 {
+pub fn version_key(v: String) -> i64 {
     let parts = v.split(".");
     if parts.len() != 3 { return -1; }
     let mut key: i64 = 0;
@@ -113,12 +113,13 @@ fn save_settings(s: Settings) -> bool {
         std::fs::write_atomic(settings_file(), "{" + pair("auto", on_off(s.auto)) + "," + pair("notify", on_off(s.notify)) + "}\n").is_ok()
 }
 
-// ~/.curlrc is ignored. HTTPS only, or local files only when a test says so.
-fn curl(url: String, out: String, seconds: i64, options: String, local: bool) -> String {
+// ~/.curlrc is ignored. Test fixtures use local files or loopback HTTP only.
+fn curl(url: String, out: String, seconds: i64, options: String, protocol: String) -> String {
     let mut args = words("--disable --silent --show-error --fail --max-filesize 50000000 --user-agent bezel-update-check " + options);
-    if !local { args.push("--tlsv1.2"); }
+    if protocol == "=https" { args.push("--tlsv1.2"); }
+    if protocol == "=http" { args.push("--noproxy"); args.push("*"); }
     args.push("--proto");
-    args.push(if local { "=file" } else { "=https" });
+    args.push(protocol);
     args.push("--max-time");
     args.push(format!("{}", seconds));
     args.push("--output");
@@ -131,6 +132,11 @@ fn curl(url: String, out: String, seconds: i64, options: String, local: bool) ->
     if result.ok { return ""; }
     let cause = unsafe { bezel_plain(result.stderr_str, 300) }.trim();
     if cause == "" { "curl could not run" } else { cause }
+}
+
+pub fn download(url: String, out: String, seconds: i64, protocol: String) -> String {
+    let limit = if protocol == "=http" { "0" } else { "5" };
+    curl(url, out, seconds, "--location --max-redirs " + limit, protocol)
 }
 
 // The first lines of the release notes, without terminal control codes.
@@ -157,7 +163,7 @@ fn check(old: State) -> State {
     let mut url = "https://api.github.com/repos/michael-berardi/bezel/releases/latest";
     if custom != "" { url = custom.clone(); }
     let file = crate::join(tmp.clone(), "release.json");
-    let cause = curl(url, file.clone(), 3, "--max-redirs 0", custom != "");
+    let cause = curl(url, file.clone(), 3, "--max-redirs 0", if custom != "" { "=file" } else { "=https" });
     let source = std::fs::read_to_string(file).unwrap_or("");
     std::fs::remove_dir_all(tmp);
     if cause != "" { s.error = "release check failed: " + cause; return s; }
@@ -257,9 +263,9 @@ fn plain_tree(path: String) -> bool {
 // On macOS, verify the unpacked program's Apple Developer ID signature,
 // identifier and team before running it. Local file:// tests may override the
 // requirement with BEZEL_UPDATE_REQUIREMENT (ignored for real HTTPS releases).
-fn verify_signature(program: String, local: bool) -> String {
+pub fn verify_signature(program: String, local: bool, identifier: String) -> String {
     if std::env::os() != "macos" { return ""; }
-    let mut req = "=anchor apple generic and identifier \"bezel\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"T63VT9UAY2\"";
+    let mut req = "=anchor apple generic and identifier \"" + identifier + "\" and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"T63VT9UAY2\"";
     if local {
         let test_req = env("BEZEL_UPDATE_REQUIREMENT");
         if test_req != "" { req = "=" + test_req; }
@@ -274,6 +280,32 @@ fn verify_signature(program: String, local: bool) -> String {
     if cause == "" { "code signature check failed" } else { "code signature check failed: " + cause }
 }
 
+pub fn exchange(a: String, b: String) -> bool { unsafe { bezel_exchange(a, b) == 0 } }
+
+// Both installers unpack only the named, SHA-256 verified archive, in private.
+pub fn unpack_release(work: String, from: String, name: String, protocol: String) -> String {
+    let sums = crate::join(work.clone(), "SHA256SUMS");
+    let archive = crate::join(work.clone(), "archive.tar.gz");
+    let mut expected = String::new();
+    for line in std::fs::read_to_string(sums).unwrap_or("").lines() {
+        if line.len() == 66 + name.len() && line.ends_with(format!("  {}", name)) { expected = line.slice(0, 64); }
+    }
+    if expected == "" { return "the release has no checksum for " + name; }
+    let cause = download(from + name.clone(), archive.clone(), 300, protocol);
+    if cause != "" { return "download failed: " + cause; }
+    if std::crypto::sha256::hex(std::fs::read_to_string(archive.clone()).unwrap_or("")) != expected {
+        return "checksum mismatch for " + name;
+    }
+    let fresh = crate::join(work.clone(), "new");
+    if std::fs::create_dir_all(fresh.clone()).is_err() { return "cannot write to " + work; }
+    let mut unpack = words("-xzf");
+    unpack.push(archive);
+    unpack.push("-C");
+    unpack.push(fresh.clone());
+    if !std::process::run("/usr/bin/tar", unpack, "/").ok || !plain_tree(fresh.clone()) { return "cannot unpack " + name; }
+    ""
+}
+
 // Download, verify and try the new version without touching the installed one.
 // The result is work/next: the marker, the program and its platform folder.
 fn prepare(work: String, version: String, previous: String) -> String {
@@ -283,34 +315,21 @@ fn prepare(work: String, version: String, previous: String) -> String {
     let name = "bezel-" + version.clone() + "-macos-arm64.tar.gz";
     let from = base + "/v" + version.clone() + "/";
     let sums = crate::join(work.clone(), "SHA256SUMS");
-    let archive = crate::join(work.clone(), "bezel.tar.gz");
-    let follow = "--location --max-redirs 5";
-    let mut cause = curl(format!("{}SHA256SUMS", from), sums.clone(), 30, follow, custom != "");
-    if cause == "" { cause = curl(format!("{}{}", from, name), archive.clone(), 300, follow, custom != ""); }
+    let protocol = if custom != "" { "=file" } else { "=https" };
+    let cause = download(format!("{}SHA256SUMS", from), sums, 30, protocol.clone());
     if cause != "" { return "download failed: " + cause; }
-    let mut expected = String::new();
-    for line in std::fs::read_to_string(sums).unwrap_or("").lines() {
-        if line.len() == 66 + name.len() && line.ends_with(format!("  {}", name)) { expected = line.slice(0, 64); }
-    }
-    if expected == "" { return "the release has no checksum for " + name; }
-    if std::crypto::sha256::hex(std::fs::read_to_string(archive.clone()).unwrap_or("")) != expected {
-        return "checksum mismatch for " + name;
-    }
+    let why = unpack_release(work.clone(), from, name.clone(), protocol);
+    if why != "" { return why; }
     let fresh = crate::join(work.clone(), "new");
     let next = crate::join(work.clone(), "next");
     let sdk = crate::join(next.clone(), "sdk");
-    if std::fs::create_dir_all(fresh.clone()).is_err() || std::fs::create_dir_all(sdk.clone()).is_err() { return "cannot write to " + work; }
-    let mut unpack = words("-xzf");
-    unpack.push(archive);
-    unpack.push("-C");
-    unpack.push(fresh.clone());
-    if !std::process::run("/usr/bin/tar", unpack, "/").ok || !plain_tree(fresh.clone()) { return "cannot unpack " + name; }
+    if std::fs::create_dir_all(sdk.clone()).is_err() { return "cannot write to " + work; }
     let program = crate::join(next.clone(), "bezel");
     if std::fs::rename(crate::join(fresh.clone(), "bezel"), program.clone()).is_err() { return "no program in " + name; }
     for part in words("clack.toml src platform runtime") {
         if std::fs::rename(crate::join(fresh.clone(), part.clone()), crate::join(sdk.clone(), part.clone())).is_err() { return "no " + part + " in " + name; }
     }
-    let sig = verify_signature(program.clone(), custom != "");
+    let sig = verify_signature(program.clone(), custom != "", "bezel");
     if sig != "" { return sig; }
     if program_version(program.clone()) != version || sdk_version(sdk.clone()) != version { return "the download does not run here as Bezel " + version; }
     // A Bezel that cannot build with the installed Clack is not an update.

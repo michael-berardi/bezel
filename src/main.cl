@@ -26,7 +26,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_bundle_home(roots: String, look: i64) -> String;
 
-fn version() -> String { "0.7.5" }
+fn version() -> String { "0.7.6" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
@@ -611,6 +611,7 @@ fn cli(args: Vec<String>) -> i32 {
     let manifest = "{\"app\":" + info.clone() + ",\"capabilities\":" + app.caps.clone() + ",\"assets\":[" + files + "]}";
     if cmd == "inspect" { println!("{}", manifest); return 0; }
     if cmd == "build" { return build::app(root, app, config, manifest, out, release, plain, source, triple); }
+    if cmd == "run" && build::compiler() == "" { return 1; }
     run_options(app, args, 3, false)
 }
 

@@ -4,7 +4,7 @@ The details behind the [README](../README.md). New versions are covered in [Upda
 
 ## Quick Start
 
-Requires [Clack 0.10.6+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MinGW-w64 for Windows, also on a Mac or Linux).
+Building Bezel from source requires [Clack 0.10.7+](https://github.com/michael-berardi/clack) (`clack` on `PATH`) and a native platform SDK (Xcode Command Line Tools on macOS, GTK3 + WebKit2GTK dev headers on Linux, MinGW-w64 for Windows, also on a Mac or Linux).
 
 ```bash
 git clone https://github.com/michael-berardi/bezel.git
@@ -13,7 +13,11 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.7.5-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder. Clack still has to be on `PATH`.
+On Apple Silicon you can skip the clone: unpack `bezel-0.7.5-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder.
+
+`bezel build` and `bezel run` use `CLACK` if set, then look for `clack` on `PATH` and in `~/.local/bin`. If it's missing on Apple Silicon, Bezel downloads the latest macOS arm64 [Clack release](https://github.com/michael-berardi/clack/releases/latest), verifies its SHA-256 checksum and Apple Developer ID signature, and installs `~/.local/bin/clack` and `~/.local/share/clack/runtime/`. `bezel doctor` only reports what it finds. Set `BEZEL_NO_AUTO_CLACK=1` to require a preinstalled compiler.
+
+For offline tests, set `BEZEL_CLACK_BASE_URL` to a trusted loopback HTTP directory containing `SHA256SUMS` and `clack-<version>-macos-arm64.tar.gz`. `BEZEL_CLACK_VERSION` selects a specific `x.y.z`. Only loopback HTTP fixtures skip code signature verification; the checksum is always required.
 
 `make install` installs both `$PREFIX/bin/bezel` and `$PREFIX/share/bezel/` (the platform SDK), so `bezel build` works from any directory without setting `BEZEL_HOME`.
 

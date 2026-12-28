@@ -16,10 +16,16 @@ contacts is up to the app.
 At most once a day, after a command in a terminal, `bezel` asks GitHub's public
 API for the latest release. The request has no version, identifier or machine
 data. As with any web request, GitHub sees your IP address. Turn it off with
-`bezel update --notify off` or `BEZEL_NO_UPDATE_CHECK=1`. After that, only
-`bezel update` contacts GitHub, when you run it. New versions are downloaded only
+`bezel update --notify off` or `BEZEL_NO_UPDATE_CHECK=1`. New versions of Bezel are downloaded only
 by `bezel update`, or in the background if you turn automatic updates on. Details
 and the files it keeps are in [docs/updates.md](docs/updates.md).
+
+## Installing Clack
+
+Separately, on Apple Silicon, `bezel build` and `bezel run` download Clack from
+GitHub if it isn't installed and `CLACK` isn't set. Bezel verifies the release
+and installs it under `~/.local`. Set `BEZEL_NO_AUTO_CLACK=1` to disable this
+download. `bezel doctor` never installs Clack.
 
 ## What an app built with Bezel can touch
 

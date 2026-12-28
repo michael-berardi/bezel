@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.7.6 — 2026-12-28
+
+- **Automatic Clack setup on macOS arm64:** `bezel build` and `bezel run` now automatically download, SHA-256 verify, and install Clack (and its runtime) into `~/.local/bin/clack` when absent (opt out with `BEZEL_NO_AUTO_CLACK=1`), while `bezel doctor` discovers locally installed Clack without downloading.
+- **Docs:** updated Clack version references to `0.10.7`.
+
 ## 0.7.5 — 2026-12-28
 
 - Added OS-scoped `[native]` plugin fields (`macos_c_sources`, `linux_c_sources`, `macos_link_libs`, `linux_link_libs`) in `bezel.toml` so cross-platform apps build cleanly on macOS, Linux, and Windows from one manifest.
