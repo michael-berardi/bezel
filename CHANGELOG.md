@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.11 — 2026-12-29
+
+### Added
+
+- macOS overlay title bars now automatically inject live traffic-light safe-area CSS custom properties on `:root` (`--bezel-titlebar-height`, `--bezel-traffic-lights-{x,y,width,height,right,bottom}`, `--bezel-safe-area-top`, `--bezel-safe-area-left`), `data-bezel-titlebar` / `data-bezel-traffic-lights` / `data-bezel-fullscreen` attributes, and extended `windowButtons` / `chrome` geometry in `bezel.window.state`.
+- Built-in traffic-light overlap detection (`window.__bezelCheckChrome()`) checks visible text, interactive controls, vertical panel dividers, and media against the native macOS stoplight exclusion box. Interactive overlay runs log collisions to `stderr`, and `bezel mirror` / `--mirror` includes `chrome` in `--json` and fails closed when collisions are detected (pass `--allow-chrome-overlap` to inspect without failing).
+- `data-bezel-drag-region` now supports dragging from non-interactive child elements while ignoring buttons, links, inputs, and `[data-bezel-no-drag]`.
+
 ## 0.7.10 — 2026-12-29
 
 ### Fixed

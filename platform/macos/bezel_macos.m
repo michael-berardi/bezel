@@ -675,6 +675,121 @@ static void BZPlaceButtons(NSWindow *w, NSDictionary *options)
     BZSyncDimButtons(w, options);
 }
 
+/* Live window chrome geometry (traffic-light exclusion box + safe-area insets)
+ * in top-left viewport coordinates. Works identically in interactive windows
+ * and headless/mirror borderless windows so layout QA catches overlaps. */
+static NSDictionary *BZChromeDict(NSWindow *w, NSDictionary *options, BOOL fullscreen)
+{
+    NSString *tb = BZText(options, @"titleBar") ?: @"standard";
+    BOOL overlay = [tb isEqualToString:@"overlay"];
+    BOOL visible = overlay && !fullscreen && BZFlag(options, @"trafficLights", YES);
+    CGFloat bx = 0, by = 0, bw = 0, bh = 0, br = 0, bb = 0, barH = 0, sTop = 0, sLeft = 0;
+    if (visible) {
+        NSButton *c = [w standardWindowButton:NSWindowCloseButton];
+        NSButton *m = [w standardWindowButton:NSWindowMiniaturizeButton];
+        NSButton *z = [w standardWindowButton:NSWindowZoomButton];
+        if (c && m && z && !c.hidden) {
+            NSRect g = NSUnionRect(NSUnionRect(c.frame, m.frame), z.frame);
+            NSRect r = [c.superview convertRect:g toView:nil];
+            bx = NSMinX(r);
+            by = NSHeight(w.frame) - NSMaxY(r);
+            bw = NSWidth(r);
+            bh = NSHeight(r);
+            barH = NSHeight(c.superview.superview.frame);
+        } else {
+            CGFloat step = BZButtonStep(w), btn = 12.0;
+            NSDictionary *at = [options[@"trafficLightPosition"] isKindOfClass:NSDictionary.class]
+                                   ? options[@"trafficLightPosition"] : nil;
+            bx = at ? MAX(0, MIN(BZNum(at, @"x").doubleValue, 1000)) : 7.0;
+            barH = at ? (btn + MAX(0, MIN(BZNum(at, @"y").doubleValue, 1000))) : 28.0;
+            by = floor((barH - btn) / 2.0);
+            bw = step * 2.0 + btn;
+            bh = btn;
+        }
+        br = bx + bw;
+        bb = by + bh;
+        sTop = ceil(MAX(barH, bb + by));
+        sLeft = ceil(br + 12.0);
+    }
+    return @{
+        @"titleBar" : tb,
+        @"visible" : @(visible),
+        @"fullscreen" : @(fullscreen),
+        @"x" : @(bx),
+        @"y" : @(by),
+        @"width" : @(bw),
+        @"height" : @(bh),
+        @"right" : @(br),
+        @"bottom" : @(bb),
+        @"barHeight" : @(barH),
+        @"safeTop" : @(sTop),
+        @"safeLeft" : @(sLeft),
+    };
+}
+
+static NSString *BZChromeApplyJS(NSDictionary *c)
+{
+    NSString *json = BZJSON(c);
+    return [NSString stringWithFormat:
+        @"(function(c){window.__bezelChrome=c;var r=document.documentElement;"
+        "if(!r)return;var s=r.style;"
+        "s.setProperty('--bezel-titlebar-height',c.barHeight+'px');"
+        "s.setProperty('--bezel-traffic-lights-x',c.x+'px');"
+        "s.setProperty('--bezel-traffic-lights-y',c.y+'px');"
+        "s.setProperty('--bezel-traffic-lights-width',c.width+'px');"
+        "s.setProperty('--bezel-traffic-lights-height',c.height+'px');"
+        "s.setProperty('--bezel-traffic-lights-right',c.right+'px');"
+        "s.setProperty('--bezel-traffic-lights-bottom',c.bottom+'px');"
+        "s.setProperty('--bezel-safe-area-top',c.safeTop+'px');"
+        "s.setProperty('--bezel-safe-area-left',c.safeLeft+'px');"
+        "r.setAttribute('data-bezel-titlebar',c.titleBar);"
+        "r.setAttribute('data-bezel-traffic-lights',c.visible?'visible':'hidden');"
+        "r.setAttribute('data-bezel-fullscreen',c.fullscreen?'true':'false');"
+        "})(%@);", json ?: @"{}"];
+}
+
+static const char kBZChromeCheckJS[] =
+    "window.__bezelCheckChrome=function(){"
+    "var c=window.__bezelChrome;if(!c||!c.visible)return{trafficLights:c||null,collisions:[]};"
+    "var L=c.x-4,T=c.y-4,R=c.right+4,B=c.bottom+4,out=[],seen=new Set();"
+    "function hit(r){return r.width>0.5&&r.height>0.5&&r.left<R&&r.right>L&&r.top<B&&r.bottom>T;}"
+    "function vis(cs){return cs.display!=='none'&&cs.visibility!=='hidden'&&parseFloat(cs.opacity)>0.01;}"
+    "function colorVis(col,st){return st&&st!=='none'&&col&&col!=='transparent'&&col!=='rgba(0, 0, 0, 0)';}"
+    "function add(kind,el,txt){if(out.length>=10)return;"
+    "var k=kind+':'+el.tagName+':'+(el.id||el.className||'')+':'+(txt||'');"
+    "if(seen.has(k))return;seen.add(k);"
+    "var r=el.getBoundingClientRect();"
+    "out.push({kind:kind,tag:el.tagName.toLowerCase(),id:el.id||'',"
+    "cls:typeof el.className==='string'?el.className.slice(0,80):'',"
+    "text:(txt||'').slice(0,60),rect:{x:Math.round(r.left),y:Math.round(r.top),"
+    "w:Math.round(r.width),h:Math.round(r.height)}});}"
+    "var root=document.body;if(!root)return{trafficLights:c,collisions:[]};"
+    "var els=root.querySelectorAll('*');"
+    "for(var i=0;i<els.length&&out.length<10;i++){"
+    "var el=els[i],r=el.getBoundingClientRect();"
+    "if(r.width<0.5||r.height<0.5||r.top>B+4||r.left>R+4)continue;"
+    "var cs=getComputedStyle(el);if(!vis(cs))continue;"
+    "var tag=el.tagName;"
+    "if(r.top<c.bottom&&r.bottom>c.y){"
+    "var brw=parseFloat(cs.borderRightWidth)||0,blw=parseFloat(cs.borderLeftWidth)||0;"
+    "if(brw>0&&colorVis(cs.borderRightColor,cs.borderRightStyle)&&r.right>c.x-2&&r.right<c.right+2)"
+    "add('divider',el,'border-right@'+Math.round(r.right));"
+    "if(blw>0&&colorVis(cs.borderLeftColor,cs.borderLeftStyle)&&r.left>c.x-2&&r.left<c.right+2)"
+    "add('divider',el,'border-left@'+Math.round(r.left));}"
+    "if(!hit(r))continue;"
+    "if((tag==='BUTTON'||tag==='A'||tag==='INPUT'||tag==='SELECT'||tag==='TEXTAREA'||"
+    "el.getAttribute('role')==='button'||(el.hasAttribute('tabindex')&&el.getAttribute('tabindex')!=='-1'))"
+    "&&!el.hasAttribute('data-bezel-drag-region')&&r.width<innerWidth*0.9)"
+    "add('interactive',el,(el.textContent||'').trim());"
+    "if((tag==='IMG'||tag==='SVG'||tag==='CANVAS'||tag==='VIDEO')&&!(r.width>200&&r.height>200))"
+    "add('media',el,'');"
+    "for(var n=el.firstChild;n&&out.length<10;n=n.nextSibling){"
+    "if(n.nodeType!==3||!n.nodeValue||!n.nodeValue.trim())continue;"
+    "var rng=document.createRange();rng.selectNodeContents(n);"
+    "var tr=rng.getBoundingClientRect();"
+    "if(hit(tr))add('text',el,n.nodeValue.trim());}}"
+    "return{trafficLights:c,collisions:out};};";
+
 /* ---- large values ------------------------------------------------------ */
 
 static NSString *BZScheme(void)
@@ -1068,10 +1183,19 @@ static void BZDropBlobs(uint32_t serial)
                   BEZEL_CAP_WINDOW_CONTROL) != 0];
 }
 
+- (void)syncChrome:(BezelPane *)p
+{
+    if (!p || !p.webView) return;
+    NSDictionary *c = BZChromeDict(p.window, p.options, p->fullscreen);
+    [p.webView evaluateJavaScript:BZChromeApplyJS(c) completionHandler:nil];
+}
+
 - (void)placeButtons:(id)window
 {
     BezelPane *p = [self paneForWindow:window];
-    if (p && !_headless) BZPlaceButtons(p.window, p.options);
+    if (!p) return;
+    if (!_headless) BZPlaceButtons(p.window, p.options);
+    [self syncChrome:p];
 }
 
 /* AppKit moved the title bar or a button of one of the windows. Put them back
@@ -1321,12 +1445,20 @@ static void BZDropBlobs(uint32_t serial)
     } mutableCopy];
     d[@"monitor"] = [self monitor:w.screen ?: NSScreen.screens.firstObject];
     if (p.effect) d[@"material"] = p.material;
+    NSDictionary *chrome = BZChromeDict(w, p.options, p->fullscreen);
+    d[@"chrome"] = chrome;
     NSButton *close = [w standardWindowButton:NSWindowCloseButton];
     if (close && !close.hidden) { /* where they are, from the top left */
         NSRect r = [close convertRect:close.bounds toView:nil];
         d[@"windowButtons"] = @{
             @"x" : @(NSMinX(r)),
             @"y" : @(NSHeight(w.frame) - NSMaxY(r)),
+            @"width" : chrome[@"width"],
+            @"right" : chrome[@"right"],
+            @"bottom" : chrome[@"bottom"],
+            @"safeLeft" : chrome[@"safeLeft"],
+            @"safeTop" : chrome[@"safeTop"],
+            @"visible" : chrome[@"visible"],
             @"barHeight" : @(NSHeight(close.superview.superview.frame)),
             @"height" : @(NSHeight(close.frame)) };
     }
@@ -1943,13 +2075,24 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
                                  initWithSource:@(bezel__diag_js)
                                   injectionTime:WKUserScriptInjectionTimeAtDocumentStart
                                forMainFrameOnly:YES]];
+    NSDictionary *initChrome = BZChromeDict(_window, options, NO);
+    [ucc addUserScript:[[WKUserScript alloc]
+          initWithSource:BZChromeApplyJS(initChrome)
+           injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+        forMainFrameOnly:YES]];
+    if ([BZText(options, @"titleBar") isEqualToString:@"overlay"])
+        [ucc addUserScript:[[WKUserScript alloc]
+              initWithSource:@(kBZChromeCheckJS)
+               injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+            forMainFrameOnly:YES]];
     if ([BZText(options, @"titleBar") isEqualToString:@"overlay"] ||
         BZFlag(options, @"frameless",
                [label isEqualToString:@"main"] && _cfg.frameless != 0))
         [ucc addUserScript:[[WKUserScript alloc]
               initWithSource:@"addEventListener('mousedown',function(e){"
-                 "if(e.button===0&&e.target.hasAttribute&&"
-                 "e.target.hasAttribute('data-bezel-drag-region'))"
+                 "if(e.button!==0||!e.target||!e.target.closest)return;"
+                 "if(e.target.closest('button,a,input,select,textarea,[role=button],[data-bezel-no-drag]'))return;"
+                 "if(e.target.closest('[data-bezel-drag-region]'))"
                  "bezel.invoke('bezel.window.'+(e.detail===2?"
                  "'toggleMaximize':'startDragging')).catch(console.error)})"
                injectionTime:WKUserScriptInjectionTimeAtDocumentStart
@@ -2204,6 +2347,21 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
 
 - (void)webView:(WKWebView *)webView didFinishNavigation:(WKNavigation *)nav
 {
+    BezelPane *p = [self paneForWebView:webView];
+    if (p) {
+        [self syncChrome:p];
+        if (!bezel__g.mirror && [BZText(p.options, @"titleBar") isEqualToString:@"overlay"]) {
+            [webView evaluateJavaScript:
+                @"new Promise(function(res){requestAnimationFrame(function(){"
+                "var c=window.__bezelCheckChrome?window.__bezelCheckChrome():null;"
+                "res(c&&c.collisions?c.collisions.length:0);})})"
+                      completionHandler:^(id val, NSError *err) {
+                          if (!err && [val isKindOfClass:NSNumber.class] && [val integerValue] > 0)
+                              fprintf(stderr, "bezel: traffic-light overlap detected (%ld) — reserve space with var(--bezel-safe-area-top) / var(--bezel-safe-area-left)\n",
+                                      (long)[val integerValue]);
+                      }];
+        }
+    }
     if (webView == _webView) [self firstLoadSettled:nil];
 }
 

@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.7.10'
-grep -qx '#define BEZEL_VERSION "0.7.10"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.7.11'
+grep -qx '#define BEZEL_VERSION "0.7.11"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.7.10' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.7.11' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -191,6 +191,69 @@ code=0
 equal "$code" 3
 grep -q '"ok":false' "$tmp/mirror.json" || fail 'deadline not reported'
 echo 'PASS bezel mirror: hidden, non-persistent, hot CSS and JS, viewport, effects denied, JSON report'
+
+# Overlay traffic-light safe-area CSS vars and collision guard (macOS).
+if [[ $(uname -s) == Darwin ]]; then
+    ov="$tmp/overlay_app"
+    mkdir -p "$ov/web"
+    cat >"$ov/bezel.toml" <<'TOML'
+[app]
+name = "OverlayTest"
+version = "0.1.0"
+
+[window]
+title = "OverlayTest"
+width = 900
+height = 600
+title_bar = "overlay"
+traffic_light_position = [16, 22]
+TOML
+    cat >"$ov/web/index.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;height:100%;display:flex;font-family:-apple-system,sans-serif}
+.rail{width:56px;border-right:1px solid #444;background:#111}
+.side{flex:1;padding:10px 0 0 6px}
+</style><div class="rail"></div><div class="side"><div class="title">Sample Workspace</div></div>
+HTML
+    # Colliding narrow rail + header text must fail mirror and report divider + text collisions.
+    if "$B" mirror "$ov" --json >"$tmp/ov_bad.json" 2>"$tmp/ov_bad.log"; then fail 'colliding overlay app passed mirror'; fi
+    grep -q 'traffic-light collision detected' "$tmp/ov_bad.log" || fail 'missing traffic-light collision diagnostic'
+    python3 - "$tmp/ov_bad.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is False, d
+cols = d['chrome']['collisions']
+kinds = {c['kind'] for c in cols}
+assert 'divider' in kinds and 'text' in kinds, cols
+assert d['chrome']['trafficLights']['safeLeft'] >= 76, d['chrome']
+PY
+    # --allow-chrome-overlap lets mirror exit 0 while still reporting collisions.
+    "$B" mirror "$ov" --allow-chrome-overlap --json >"$tmp/ov_allow.json" 2>/dev/null
+    python3 - "$tmp/ov_allow.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True and len(d['chrome']['collisions']) >= 2, d
+PY
+    # Reserving var(--bezel-safe-area-top) eliminates all collisions and passes mirror.
+    cat >"$ov/web/index.html" <<'HTML'
+<!doctype html><meta charset="utf-8"><style>
+html,body{margin:0;padding:0;height:100%;font-family:-apple-system,sans-serif}
+.side{width:240px;height:100%;border-right:1px solid #444}
+.top{height:var(--bezel-safe-area-top)}
+.title{padding:8px 14px}
+</style><div class="side"><div class="top" data-bezel-drag-region></div><div class="title">Sample Workspace</div></div>
+HTML
+    "$B" mirror "$ov" --eval "({top:getComputedStyle(document.documentElement).getPropertyValue('--bezel-safe-area-top').trim(),left:getComputedStyle(document.documentElement).getPropertyValue('--bezel-safe-area-left').trim()})" --json >"$tmp/ov_ok.json"
+    python3 - "$tmp/ov_ok.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+assert d['ok'] is True, d
+assert d['chrome']['collisions'] == [], d['chrome']
+assert int(d['eval']['top'].replace('px','')) >= 32, d['eval']
+assert int(d['eval']['left'].replace('px','')) >= 76, d['eval']
+PY
+    echo 'PASS overlay traffic-light safe-area CSS vars and collision guard'
+fi
 
 # The same mirror is built into every standalone app, at no cost in size.
 (

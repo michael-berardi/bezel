@@ -266,8 +266,20 @@ items = ["File|new|New Terminal|CmdOrCtrl+T", "App|settings|Settings…|CmdOrCtr
 ```
 
 With an overlay title bar or a frameless window, an element marked
-`data-bezel-drag-region` drags the window, and a double press maximizes it
-(needs `window:control`).
+`data-bezel-drag-region` drags the window (clicking non-interactive child
+elements inside it drags too; mark exclusions with `data-bezel-no-drag`), and a
+double press maximizes it (needs `window:control`).
+
+On macOS overlay windows, Bezel automatically injects live traffic-light
+safe-area CSS custom properties on `:root` (`--bezel-titlebar-height`,
+`--bezel-traffic-lights-x/y/width/height/right/bottom`, `--bezel-safe-area-top`,
+`--bezel-safe-area-left`) and `data-bezel-titlebar` /
+`data-bezel-traffic-lights` / `data-bezel-fullscreen` attributes before first
+paint and updates them on resize and fullscreen transitions. In `mirror` mode,
+Bezel checks the rendered DOM against the native traffic-light exclusion rect
+and fails the mirror check (reporting exact `text`, `interactive`, `divider`,
+and `media` collisions under `chrome.collisions`) if any element overlaps the
+window buttons (pass `--allow-chrome-overlap` to inspect without failing).
 
 ## Window events
 

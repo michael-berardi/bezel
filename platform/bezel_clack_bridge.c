@@ -248,7 +248,7 @@ void bezel_bridge_quit(int64_t code) { bezel_quit((int)code); }
  * policy is bezel_clack_mirror_gate in src/main.cl; every page command asks
  * it before anything else runs. Nothing here runs in a normal launch. */
 extern int64_t bezel_clack_mirror_gate(ClackString);
-static bool mirror, mirror_json;
+static bool mirror, mirror_json, allow_chrome_overlap;
 static int64_t mirror_denied, want_w, want_h;
 static ClackString hot_css, hot_js;
 static ClackString mirror_allow; /* native commands the operator calls read-only */
@@ -257,23 +257,25 @@ static ClackString mirror_page; /* what the prelude saw: url and viewport */
 /* Run options the Clack parser passes on. Returns the number of arguments
  * used, -1 when `arg` is not a Bezel option, or 0 after reporting a bad value. */
 int64_t bezel_bridge_option(ClackString arg, ClackString value) {
-    static const char *const names[] = { "--mirror", "--json", "--width", "--height",
-                                         "--hot-css", "--hot-js", "--allow-mirror-read" };
+    static const char *const names[] = { "--mirror", "--json", "--allow-chrome-overlap",
+                                         "--width", "--height", "--hot-css", "--hot-js",
+                                         "--allow-mirror-read" };
     const char *a = arg.data, *problem = "missing or invalid value";
     int which = 0;
-    while (which < 7 && strcmp(a, names[which])) ++which;
+    while (which < 8 && strcmp(a, names[which])) ++which;
     if (which == 0) mirror = true;
     if (which == 1) mirror_json = true;
-    if (which < 2) return 1;
-    if (which == 7) return -1;
+    if (which == 2) allow_chrome_overlap = true;
+    if (which < 3) return 1;
+    if (which == 8) return -1;
     if (!value.len || !clean(value)) goto bad;
-    if (which < 4) {
+    if (which < 5) {
         char *end;
         long n = strtol(value.data, &end, 10);
         if (*end || n < 1 || n > 16384) goto bad;
-        if (which == 2) want_w = n; else want_h = n;
-    } else if (which < 6) {
-        *(which == 4 ? &hot_css : &hot_js) = clack_str_clone(value);
+        if (which == 3) want_w = n; else want_h = n;
+    } else if (which < 7) {
+        *(which == 5 ? &hot_css : &hot_js) = clack_str_clone(value);
     } else {
         if (!mirror_allow.data) mirror_allow = clack_str_new();
         for (size_t i = 0; i < value.len; ++i)
@@ -455,13 +457,31 @@ static int64_t mirror_run(BezelWindowConfig *cfg, ClackString eval, ClackString 
         clack_str_push_str(&pre, text);
         clack_str_push_cstr(&pre, "\n})();\n");
     }
-    clack_str_push_cstr(&pre, "await window.bezel.invoke('bezel.mirror.page',{url:location.href,"
-        "viewport:{width:innerWidth,height:innerHeight}});");
+    clack_str_push_cstr(&pre, "await new Promise(function(r){requestAnimationFrame(function(){r()})});"
+        "await window.bezel.invoke('bezel.mirror.page',{url:location.href,"
+        "viewport:{width:innerWidth,height:innerHeight},"
+        "chrome:window.__bezelCheckChrome?window.__bezelCheckChrome():null});");
     bezel_set_capabilities(0);
     bezel_set_mirror(pre.data);
     cfg->headless = 1;
     int64_t code = bezel_run(cfg, NULL, eval.len ? eval.data : "null",
                              shot.len ? shot.data : NULL, timeout ? (int)timeout : 30000);
+    ClackString chrome = member(mirror_page.data, "chrome");
+    size_t chrome_hits = 0;
+    {
+        ClackString err = clack_str_new(), ckey = str("collisions");
+        ClackJson *cj = clack_json_parse(chrome, &err);
+        ClackJson *arr = cj ? clack_json_object_get(cj, ckey) : NULL;
+        if (arr) chrome_hits = clack_json_len(arr);
+        if (cj) clack_json_free(cj);
+        clack_str_drop(&err);
+        clack_str_drop(&ckey);
+    }
+    if (chrome_hits > 0) {
+        fprintf(stderr, "bezel: traffic-light collision detected (%zu) — reserve space with var(--bezel-safe-area-top) / var(--bezel-safe-area-left)\n",
+                chrome_hits);
+        if (!allow_chrome_overlap && code == 0) code = BEZEL_EXIT_FAILED;
+    }
     const char *value = eval.len ? bezel_mirror_result() : NULL;
     if (!mirror_json) {
         if (value) puts(value);
@@ -470,9 +490,9 @@ static int64_t mirror_run(BezelWindowConfig *cfg, ClackString eval, ClackString 
     ClackString app = member(info.data, "name"), url = member(mirror_page.data, "url");
     ClackString view = member(mirror_page.data, "viewport"), png = bezel_quote(shot);
     printf("{\"ok\":%s,\"mirror\":true,\"app\":%s,\"url\":%s,\"viewport\":%s,\"eval\":%s,"
-           "\"screenshot\":%s,\"denied_count\":%lld,\"effect_denied\":true}\n",
+           "\"screenshot\":%s,\"denied_count\":%lld,\"effect_denied\":true,\"chrome\":%s}\n",
            code ? "false" : "true", app.data, url.data, view.data, value ? value : "null",
-           shot.len && !code ? png.data : "null", (long long)mirror_denied);
+           shot.len && !code ? png.data : "null", (long long)mirror_denied, chrome.data);
     return code;
 }
 
@@ -497,7 +517,7 @@ int64_t bezel_bridge_run(ClackString title, int64_t w, int64_t h, int64_t flags,
     cfg.vibrancy = !!(flags & 8);
     cfg.devtools = !!(flags & 16);
     cfg.headless = !!(flags & 32);
-    if (!mirror && (mirror_json || hot_css.len || hot_js.len || mirror_allow.len)) {
+    if (!mirror && (mirror_json || allow_chrome_overlap || hot_css.len || hot_js.len || mirror_allow.len)) {
         fputs("bezel: mirror options need --mirror\n", stderr);
         return BEZEL_EXIT_FAILED;
     }

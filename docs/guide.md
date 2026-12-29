@@ -13,7 +13,7 @@ make install PREFIX="$HOME/.local"
 ./tests/run_tests.sh
 ```
 
-On Apple Silicon you can skip the clone: unpack `bezel-0.7.10-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder.
+On Apple Silicon you can skip the clone: unpack `bezel-0.7.11-macos-arm64.tar.gz` from the [latest release](https://github.com/michael-berardi/bezel/releases/latest) and run `./bezel` from that folder.
 
 `bezel build` and `bezel run` use `CLACK` if set, then look for `clack` on `PATH` and in `~/.local/bin`. If it's missing on Apple Silicon, Bezel downloads the latest macOS arm64 [Clack release](https://github.com/michael-berardi/clack/releases/latest), verifies its SHA-256 checksum and Apple Developer ID signature, and installs `~/.local/bin/clack` and `~/.local/share/clack/runtime/`. `bezel doctor` only reports what it finds. Set `BEZEL_NO_AUTO_CLACK=1` to require a preinstalled compiler.
 
@@ -166,7 +166,7 @@ How it was measured:
 | Security model | Deny-by-default `bezel.toml` `[security]`, `realpath`+`O_NOFOLLOW`, no remote fetch/eval CSP | JSON capability ACLs | Node integration unless sandboxed | Unsandboxed native |
 | Built-in agent automation | `--headless`, `--eval`, `--screenshot`, `ipc-call`, `inspect --json`, `mirror` | External WebDriver | External Playwright/CDP | Manual |
 
-## Platform Status & Honest Scope (v0.7.10)
+## Platform Status & Honest Scope (v0.7.11)
 
 - **macOS ARM64 (`AppKit + WKWebView`):** Built, tested, and benchmarked end-to-end (unit tests, capability/traversal/symlink security tests, headless JS eval, `WKWebView` PNG screenshots, standalone single-binary embedding).
 - **Linux (`GTK3 + WebKit2GTK 4.1`):** Built and tested on Ubuntu 22.04, on x86-64 and arm64, with real pages under Xvfb (`tests/linux/run.sh`). It has not been tried on every desktop; a tray icon needs one that shows them.
