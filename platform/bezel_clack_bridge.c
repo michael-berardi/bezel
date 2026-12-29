@@ -457,7 +457,7 @@ static int64_t mirror_run(BezelWindowConfig *cfg, ClackString eval, ClackString 
         clack_str_push_str(&pre, text);
         clack_str_push_cstr(&pre, "\n})();\n");
     }
-    clack_str_push_cstr(&pre, "await new Promise(function(r){requestAnimationFrame(function(){r()})});"
+    clack_str_push_cstr(&pre, "await new Promise(function(r){var d=0,f=function(){if(!d){d=1;r()}};requestAnimationFrame(f);setTimeout(f,50)});"
         "await window.bezel.invoke('bezel.mirror.page',{url:location.href,"
         "viewport:{width:innerWidth,height:innerHeight},"
         "chrome:window.__bezelCheckChrome?window.__bezelCheckChrome():null});");

@@ -2352,9 +2352,9 @@ static NSMenuItem *BZItem(NSMenu *menu, NSString *title, SEL action,
         [self syncChrome:p];
         if (!bezel__g.mirror && [BZText(p.options, @"titleBar") isEqualToString:@"overlay"]) {
             [webView evaluateJavaScript:
-                @"new Promise(function(res){requestAnimationFrame(function(){"
+                @"new Promise(function(res){var d=0,f=function(){if(d)return;d=1;"
                 "var c=window.__bezelCheckChrome?window.__bezelCheckChrome():null;"
-                "res(c&&c.collisions?c.collisions.length:0);})})"
+                "res(c&&c.collisions?c.collisions.length:0);};requestAnimationFrame(f);setTimeout(f,120)})"
                       completionHandler:^(id val, NSError *err) {
                           if (!err && [val isKindOfClass:NSNumber.class] && [val integerValue] > 0)
                               fprintf(stderr, "bezel: traffic-light overlap detected (%ld) — reserve space with var(--bezel-safe-area-top) / var(--bezel-safe-area-left)\n",
