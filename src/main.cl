@@ -26,7 +26,7 @@ mod bundle;
 #[axiom] extern "C" fn bezel_self() -> String;
 #[axiom] extern "C" fn bezel_bundle_home(roots: String, look: i64) -> String;
 
-fn version() -> String { "0.7.9" }
+fn version() -> String { "0.7.10" }
 fn quote(s: String) -> String { unsafe { bezel_quote(s) } }
 fn stage_dir() -> String { unsafe { bezel_stage() } }
 fn program_path() -> String { unsafe { bezel_self() } }
@@ -472,6 +472,22 @@ fn walk(web: String, prefix: String) -> String {
 }
 
 fn fail(msg: String) -> i32 { eprintln!("bezel: {}", msg); 1 }
+
+fn takes_value(arg: String) -> bool {
+    arg == "--eval" || arg == "--screenshot" || arg == "--auto-exit-ms" || arg == "--width" || arg == "--height" || arg == "--hot-css" || arg == "--hot-js" || arg == "--allow-mirror-read"
+}
+
+fn embedded_help_requested(args: Vec<String>) -> bool {
+    let mut i: usize = 1;
+    while i < args.len() {
+        let arg = args[i];
+        if arg == "--" { break; }
+        if arg == "--help" || arg == "-h" { return true; }
+        if takes_value(arg) { i += 1; }
+        i += 1;
+    }
+    false
+}
 // The bridge owns the options this loop does not know: --width, --height
 // and the mirror set. It reports how many arguments it used.
 fn run_options(app: App, args: Vec<String>, start: usize, embedded: bool) -> i32 {
@@ -578,6 +594,10 @@ fn cli(args: Vec<String>) -> i32 {
     let app = parse_config(config.clone());
     if app.error != "" { return fail("bezel.toml: " + app.error); }
     if embedded && args.len() == 2 && (args[1] == "--version" || args[1] == "-V") { println!("{} {}", app.name, app.version); return 0; }
+    if embedded && embedded_help_requested(args.clone()) {
+        println!("{} {}\n\nOptions:\n  -h, --help                 Show this help\n  -V, --version              Show version\n  --manifest                 Print embedded asset manifest\n  --headless                 Run without a visible window or Dock icon\n  --eval <js>                Evaluate JavaScript and exit\n  --screenshot <png>         Save a screenshot and exit\n  --auto-exit-ms <ms>        Exit after <ms> milliseconds\n  --devtools                 Enable web inspector\n  --width <px>               Initial window width\n  --height <px>              Initial window height\n  --mirror                   Run a hidden, non-persistent mirror (denies side effects)\n  --hot-css <file>           Inject CSS in mirror mode\n  --hot-js <file>            Run JS in mirror mode\n  --json                     Emit JSON output in mirror mode\n  --allow-mirror-read <cmd>  Allow one read-only native command in mirror mode", app.name, app.version);
+        return 0;
+    }
     if embedded && app.roots != "" {
         let mut look = 0;
         for arg in args.clone() { if arg == "--" { break; } if arg == "--mirror" { look = 1; } }
@@ -749,4 +769,15 @@ fn native_config_and_policy() {
     assert_eq!(xplat.win_libs, "\"dwmapi\", ");
     assert!(parse_config(native.clone() + "macos_c_sources=[\"../bad.m\"]").error != "");
     assert!(parse_config(native.clone() + "linux_link_libs=[\"-lbad\"]").error != "");
+}
+
+#[test]
+fn embedded_help_args() {
+    assert!(embedded_help_requested(vec!["app", "--help"]));
+    assert!(embedded_help_requested(vec!["app", "-h"]));
+    assert!(embedded_help_requested(vec!["app", "--headless", "--help"]));
+    assert!(!embedded_help_requested(vec!["app", "--eval", "--help"]));
+    assert!(!embedded_help_requested(vec!["app", "--", "--help"]));
+    assert!(!embedded_help_requested(vec!["app", "-psn_0_12345"]));
+    assert!(!embedded_help_requested(vec!["app"]));
 }

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.10 — 2026-12-29
+
+### Fixed
+
+- Embedded apps now handle `--help` / `-h` directly and print CLI options and exit 0 instead of silently ignoring the flag and launching the foreground GUI window.
+
 ## 0.7.9 — 2026-12-29
 
 - Rebuilt and verified with Clack 0.10.11. Bezel app behavior is unchanged.

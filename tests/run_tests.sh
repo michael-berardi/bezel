@@ -24,8 +24,8 @@ mkdir -p build
 "$CLACK" --version
 "$CLACK" test .
 "$CLACK" build --release -o build/bezel .
-equal "$("$B" --version)" 'bezel 0.7.9'
-grep -qx '#define BEZEL_VERSION "0.7.9"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
+equal "$("$B" --version)" 'bezel 0.7.10'
+grep -qx '#define BEZEL_VERSION "0.7.10"' platform/bezel_platform.h || fail 'bezel_platform.h names another version'
 "$B" --help | grep -q 'ipc-call'
 "$B" --help | grep -q 'bezel mirror <dir>'
 "$B" doctor --json >"$tmp/doctor.json"
@@ -42,7 +42,7 @@ d = json.loads((tmp/'doctor.json').read_bytes())
 print(d)
 assert d['backend'] == {'Darwin':'AppKit + WKWebView', 'Linux':'GTK3 + WebKit2GTK', 'Windows':'Win32 + WebView2'}[platform.system()]
 clack = subprocess.check_output([os.environ['CLACK'], '--version'], text=True).split()[1]
-assert d['bezel'] == '0.7.9' and d['clack'] == clack and d['arch'] and d['capability_engine']
+assert d['bezel'] == '0.7.10' and d['clack'] == clack and d['arch'] and d['capability_engine']
 for base, file in [(hello, 'inspect.json'), (new, 'new.json')]:
     root = base/'web'
     data = json.loads((tmp/file).read_bytes())
@@ -104,6 +104,10 @@ equal "$("$B" run "$notes" --headless --eval "(await window.bezel.invoke('fs.rea
     cd /tmp
     equal "$("$bin" --version)" 'Hello Desktop 1.0.0'
     equal "$("$bin" -V)" 'Hello Desktop 1.0.0'
+    "$bin" --help | grep -q 'Hello Desktop 1.0.0'
+    "$bin" --help | grep -q -- '--headless'
+    "$bin" -h | grep -q -- '--mirror'
+    equal "$("$bin" --headless --eval "'--help'" --auto-exit-ms 15000)" '"--help"'
     "$bin" --manifest >"$tmp/embedded.json"
     cmp "$tmp/inspect.json" "$tmp/embedded.json"
     equal "$("$bin" --headless --eval "$expr" --auto-exit-ms 15000)" "$expected"
