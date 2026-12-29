@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.13 — 2026-12-29
+
+- Rebuilt and verified with Clack 0.10.12. Bezel app behavior is unchanged.
+
 ## 0.7.12 — 2026-12-29
 
 ### Fixed
