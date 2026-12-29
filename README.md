@@ -33,7 +33,7 @@ First painted text is within measurement noise (290 ms vs. 279 ms), and steady-s
 
 ## Install
 
-To build Bezel from source on macOS, install Apple Command Line Tools and put [Clack 0.10.10+](https://github.com/michael-berardi/clack) on `PATH`.
+To build Bezel from source on macOS, install Apple Command Line Tools and put [Clack 0.10.11+](https://github.com/michael-berardi/clack) on `PATH`.
 
 On Apple Silicon, you can instead unpack the [prebuilt release](https://github.com/michael-berardi/bezel/releases/latest). If Clack is missing, `bezel build` and `bezel run` install it automatically. Set `BEZEL_NO_AUTO_CLACK=1` to opt out.
 
