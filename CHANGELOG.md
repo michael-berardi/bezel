@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.7.14 — 2027-01-02
+
+- Rebuilt and verified with Clack 0.12.0 (faster collections, regex DFA, HTTP pooling, typed JSON, stack fixed-size arrays, and stronger static contract verification).
+
 ## 0.7.13 — 2026-12-29
 
 - Rebuilt and verified with Clack 0.10.12. Bezel app behavior is unchanged.
